@@ -17,6 +17,8 @@ import { copyToClipboard, formatPrice } from '@/lib/format';
 import { buildWhatsAppUrl, formatPedidoWhatsApp } from '@/lib/whatsapp';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { AuthFallbackNotice } from '@/components/ui/AuthFallbackNotice';
+import type { SignInResult } from '@/lib/firebase';
 import type { MetodoPago, QrContext, TipoEntrega } from '@/types/restaurant';
 
 interface CartOrderDrawerProps {
@@ -52,6 +54,10 @@ export function CartOrderDrawer({
   const [transferenciaConfirmada, setTransferenciaConfirmada] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [mesaSubmitted, setMesaSubmitted] = useState(false);
+  const [submittedCode, setSubmittedCode] = useState<string | null>(null);
+  const [submittedWaUrl, setSubmittedWaUrl] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [authFallback, setAuthFallback] = useState<SignInResult | null>(null);
 
   const tipoEntrega: TipoEntrega = isInVenue
     ? qrContext.tipo === 'barra'
@@ -120,31 +126,59 @@ export function CartOrderDrawer({
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const handleConfirmInVenue = () => {
-    if (cart.length === 0) return;
-    submitPedido({
-      tipoEntrega,
-      mesaId: qrContext.mesaId ?? 'BARRA',
-      notas,
-      metodoPago,
-      costoEnvio: 0,
-    });
-    clearCart();
-    setMesaSubmitted(true);
+  const handleConfirmInVenue = async () => {
+    if (cart.length === 0 || submitting) return;
+    setSubmitting(true);
+    setAuthFallback(null);
+    try {
+      const res = await submitPedido({
+        tipoEntrega,
+        mesaId: qrContext.mesaId ?? 'BARRA',
+        notas,
+        metodoPago,
+        costoEnvio: 0,
+      });
+      if (!res.ok) {
+        if (res.authFallback) setAuthFallback(res.authFallback);
+        return;
+      }
+      setSubmittedCode(res.pedido?.codigo ?? null);
+      setSubmittedWaUrl(null);
+      clearCart();
+      setMesaSubmitted(true);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleRegisterAndWhatsApp = () => {
-    if (cart.length === 0) return;
-    submitPedido({
-      tipoEntrega,
-      horaExacta: modalidad !== 'delivery' ? horaExacta : undefined,
-      clienteNombre,
-      direccionEnvio: direccion,
-      notas,
-      metodoPago,
-      transferenciaConfirmada,
-      costoEnvio,
-    });
+  const handleRegisterAndWhatsApp = async () => {
+    if (cart.length === 0 || submitting) return;
+    const nextWaUrl = waUrl;
+    setSubmitting(true);
+    setAuthFallback(null);
+    try {
+      const res = await submitPedido({
+        tipoEntrega,
+        horaExacta: modalidad !== 'delivery' ? horaExacta : undefined,
+        clienteNombre,
+        direccionEnvio: direccion,
+        notas,
+        metodoPago,
+        transferenciaConfirmada,
+        costoEnvio,
+      });
+      if (!res.ok) {
+        if (res.authFallback) setAuthFallback(res.authFallback);
+        return;
+      }
+      setSubmittedCode(res.pedido?.codigo ?? null);
+      setSubmittedWaUrl(nextWaUrl);
+      clearCart();
+      setMesaSubmitted(true);
+      window.open(nextWaUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -152,6 +186,8 @@ export function CartOrderDrawer({
       open={open}
       onClose={() => {
         setMesaSubmitted(false);
+        setSubmittedWaUrl(null);
+        setAuthFallback(null);
         onClose();
       }}
       title={isInVenue ? `Tu pedido · ${qrContext.label}` : 'Tu pedido'}
@@ -169,16 +205,38 @@ export function CartOrderDrawer({
               <CheckCircle2 className="h-9 w-9" />
             </div>
             <h3 className="font-serif text-2xl font-semibold">
-              ¡Pedido enviado a {qrContext.tipo === 'barra' ? 'la barra' : 'cocina'}!
+              ¡Pedido {submittedCode ? `${submittedCode} ` : ''}enviado
+              {isInVenue
+                ? ` a ${qrContext.tipo === 'barra' ? 'la barra' : 'cocina'}`
+                : ' al local'}
+              !
             </h3>
             <p className="text-sm text-muted">
-              Ya figura en el panel de encargados asociado a{' '}
-              <strong className="text-ink">{qrContext.label}</strong>.
+              {isInVenue ? (
+                <>
+                  Ya suena en el panel de encargados asociado a{' '}
+                  <strong className="text-ink">{qrContext.label}</strong>.
+                </>
+              ) : (
+                'El encargado ya recibió la notificación en tiempo real.'
+              )}
             </p>
+            {submittedWaUrl && (
+              <a
+                href={submittedWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95"
+              >
+                <MessageCircle className="h-5 w-5" />
+                Abrir WhatsApp con mi resumen
+              </a>
+            )}
             <button
               type="button"
               onClick={() => {
                 setMesaSubmitted(false);
+                setSubmittedWaUrl(null);
                 onClose();
               }}
               className="h-12 rounded-2xl bg-accent px-6 text-sm font-semibold text-white"
@@ -446,27 +504,38 @@ export function CartOrderDrawer({
               </div>
             </div>
 
+            <AuthFallbackNotice
+              fallback={authFallback}
+              onRetry={
+                isInVenue ? handleConfirmInVenue : handleRegisterAndWhatsApp
+              }
+            />
+
             {/* CTAs */}
             {isInVenue ? (
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleConfirmInVenue}
-                className="flex h-14 w-full items-center justify-center rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover"
+                className="flex h-14 w-full items-center justify-center rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
               >
-                Enviar pedido a {qrContext.label} · {formatPrice(total)}
+                {submitting
+                  ? 'Enviando a cocina...'
+                  : `Enviar pedido a ${qrContext.label} · ${formatPrice(total)}`}
               </button>
             ) : (
               <div className="space-y-2">
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  disabled={submitting}
                   onClick={handleRegisterAndWhatsApp}
-                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95"
+                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95 disabled:opacity-60"
                 >
                   <MessageCircle className="h-5 w-5" />
-                  Enviar pedido por WhatsApp
-                </a>
+                  {submitting
+                    ? 'Enviando pedido al local...'
+                    : 'Enviar pedido por WhatsApp'}
+                </button>
                 <button
                   type="button"
                   onClick={() => copyField('resumen', waMessage)}

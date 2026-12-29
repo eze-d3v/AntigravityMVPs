@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "PedidoItem": {
+      "title": "Pedido Item",
+      "description": "Single menu line item inside a customer order",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "description": "Menu item or combo identifier",
+          "maxLength": 80
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Display name of the dish or combo",
+          "maxLength": 160
+        },
+        "cantidad": {
+          "type": "integer",
+          "description": "Quantity ordered (1 to 99)"
+        },
+        "precioUnitario": {
+          "type": "number",
+          "description": "Unit price in ARS"
+        },
+        "notas": {
+          "type": "string",
+          "description": "Optional item note (empty string when unused)",
+          "maxLength": 300
+        }
+      },
+      "required": ["itemId", "nombre", "cantidad", "precioUnitario", "notas"]
+    },
+    "Pedido": {
+      "title": "Pedido",
+      "description": "Customer order placed from table QR, bar QR, or online delivery/pickup",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique order document ID",
+          "maxLength": 64
+        },
+        "codigo": {
+          "type": "string",
+          "description": "Short human-readable order code (e.g. BO-482)",
+          "maxLength": 20
+        },
+        "customerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the customer who submitted the order",
+          "maxLength": 128
+        },
+        "tipoEntrega": {
+          "type": "string",
+          "description": "Delivery mode: mesa, barra, delivery, retiro, comer_en_local",
+          "maxLength": 20
+        },
+        "mesaId": {
+          "type": "string",
+          "description": "Table identifier or BARRA (empty string for external orders)",
+          "maxLength": 32
+        },
+        "horaExacta": {
+          "type": "string",
+          "description": "Requested pickup time (empty string if not applicable)",
+          "maxLength": 20
+        },
+        "clienteNombre": {
+          "type": "string",
+          "description": "Customer name (empty string for anonymous table orders)",
+          "maxLength": 120
+        },
+        "clienteTelefono": {
+          "type": "string",
+          "description": "Customer phone number (empty string if not provided)",
+          "maxLength": 40
+        },
+        "direccionEnvio": {
+          "type": "string",
+          "description": "Delivery street address (empty string unless delivery)",
+          "maxLength": 240
+        },
+        "notas": {
+          "type": "string",
+          "description": "General order notes",
+          "maxLength": 500
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered items list (1 to 15 distinct items)"
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Order subtotal in ARS"
+        },
+        "costoEnvio": {
+          "type": "number",
+          "description": "Delivery fee in ARS"
+        },
+        "total": {
+          "type": "number",
+          "description": "Total amount in ARS (subtotal + costoEnvio)"
+        },
+        "metodoPago": {
+          "type": "string",
+          "description": "Payment method: efectivo, tarjeta, transferencia",
+          "maxLength": 20
+        },
+        "requiereFactura": {
+          "type": "boolean",
+          "description": "Whether customer requested an invoice"
+        },
+        "transferenciaConfirmada": {
+          "type": "boolean",
+          "description": "Whether bank transfer receipt confirmation was checked"
+        },
+        "estado": {
+          "type": "string",
+          "description": "Order lifecycle state: nuevo, en_preparacion, listo, entregado, cerrado",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp",
+          "maxLength": 35,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[.]\\d{3}Z$"
+        }
+      },
+      "required": [
+        "id",
+        "codigo",
+        "customerUid",
+        "tipoEntrega",
+        "mesaId",
+        "horaExacta",
+        "clienteNombre",
+        "clienteTelefono",
+        "direccionEnvio",
+        "notas",
+        "items",
+        "subtotal",
+        "costoEnvio",
+        "total",
+        "metodoPago",
+        "requiereFactura",
+        "transferenciaConfirmada",
+        "estado",
+        "createdAt"
+      ]
+    },
+    "LlamadoMozo": {
+      "title": "Llamado Mozo",
+      "description": "Live waiter or bill request sent from a salon table or bar QR",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique call document ID",
+          "maxLength": 64
+        },
+        "customerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the caller",
+          "maxLength": 128
+        },
+        "mesaId": {
+          "type": "string",
+          "description": "Table identifier or BARRA",
+          "maxLength": 32
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Reason for calling staff or requesting bill",
+          "maxLength": 240
+        },
+        "resuelto": {
+          "type": "boolean",
+          "description": "Whether the staff marked the call as attended"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp",
+          "maxLength": 35,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[.]\\d{3}Z$"
+        }
+      },
+      "required": [
+        "id",
+        "customerUid",
+        "mesaId",
+        "motivo",
+        "resuelto",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/pedidos/{pedidoId}": {
+      "schema": "Pedido",
+      "description": "Real-time restaurant orders created by authenticated customers and managed by the restaurant admin"
+    },
+    "/llamados/{llamadoId}": {
+      "schema": "LlamadoMozo",
+      "description": "Real-time table/bar waiter and bill calls created by authenticated customers and resolved by the restaurant admin"
+    }
+  }
+}

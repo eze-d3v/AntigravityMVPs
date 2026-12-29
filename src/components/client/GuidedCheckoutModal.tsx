@@ -18,6 +18,8 @@ import { copyToClipboard, formatPrice } from '@/lib/format';
 import { buildWhatsAppUrl, formatPedidoWhatsApp } from '@/lib/whatsapp';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { AuthFallbackNotice } from '@/components/ui/AuthFallbackNotice';
+import type { SignInResult } from '@/lib/firebase';
 import type { MetodoPago } from '@/types/restaurant';
 
 export type OrderMode = 'retiro' | 'delivery';
@@ -58,9 +60,18 @@ export function GuidedCheckoutModal({
   const [metodoPago, setMetodoPago] = useState<MetodoPago>('transferencia');
   const [transferenciaConfirmada, setTransferenciaConfirmada] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [authFallback, setAuthFallback] = useState<SignInResult | null>(null);
+  const [submittedCode, setSubmittedCode] = useState<string | null>(null);
+  const [submittedWaUrl, setSubmittedWaUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) setStep(1);
+    if (open) {
+      setStep(1);
+      setAuthFallback(null);
+      setSubmittedCode(null);
+      setSubmittedWaUrl(null);
+    }
   }, [open]);
 
   const costoEnvio = useMemo(() => {
@@ -123,18 +134,33 @@ export function GuidedCheckoutModal({
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const handleRegisterOrder = () => {
-    if (cart.length === 0) return;
-    submitPedido({
-      tipoEntrega: mode,
-      horaExacta: mode === 'retiro' ? horaExacta : undefined,
-      clienteNombre,
-      direccionEnvio: mode === 'delivery' ? direccion : undefined,
-      notas,
-      metodoPago,
-      transferenciaConfirmada,
-      costoEnvio,
-    });
+  const handleRegisterOrder = async () => {
+    if (cart.length === 0 || submitting) return;
+    const finalWaUrl = waUrl;
+    setSubmitting(true);
+    setAuthFallback(null);
+    try {
+      const res = await submitPedido({
+        tipoEntrega: mode,
+        horaExacta: mode === 'retiro' ? horaExacta : undefined,
+        clienteNombre,
+        direccionEnvio: mode === 'delivery' ? direccion : undefined,
+        notas,
+        metodoPago,
+        transferenciaConfirmada,
+        costoEnvio,
+      });
+      if (!res.ok) {
+        if (res.authFallback) setAuthFallback(res.authFallback);
+        return;
+      }
+      setSubmittedCode(res.pedido?.codigo ?? 'RECIBIDO');
+      setSubmittedWaUrl(finalWaUrl);
+      clearCart();
+      window.open(finalWaUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const stepLabels = [
@@ -152,7 +178,40 @@ export function GuidedCheckoutModal({
       maxWidthClass="max-w-lg"
     >
       <div className="p-5 sm:p-6">
-        {cart.length === 0 ? (
+        {submittedCode ? (
+          <div className="animate-fade-up space-y-4 py-6 text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-olive-soft text-olive">
+              <Check className="h-9 w-9" />
+            </div>
+            <div>
+              <h3 className="font-serif text-2xl font-semibold text-ink">
+                ¡Pedido {submittedCode} enviado al local!
+              </h3>
+              <p className="mt-1.5 text-sm text-muted">
+                El encargado ya recibió la notificación en vivo. Si WhatsApp no
+                se abrió automáticamente, tocalo acá abajo:
+              </p>
+            </div>
+            {submittedWaUrl && (
+              <a
+                href={submittedWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95"
+              >
+                <MessageCircle className="h-5 w-5" />
+                Abrir WhatsApp con mi resumen
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-11 w-full items-center justify-center rounded-2xl border border-border bg-surface text-xs font-semibold text-ink"
+            >
+              Cerrar
+            </button>
+          </div>
+        ) : cart.length === 0 ? (
           <div className="py-12 text-center">
             <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-elevated text-muted">
               <ShoppingBag className="h-7 w-7" />
@@ -515,16 +574,22 @@ export function GuidedCheckoutModal({
                   </pre>
                 </div>
 
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <AuthFallbackNotice
+                  fallback={authFallback}
+                  onRetry={handleRegisterOrder}
+                />
+
+                <button
+                  type="button"
+                  disabled={submitting}
                   onClick={handleRegisterOrder}
-                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95"
+                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95 disabled:opacity-60"
                 >
                   <MessageCircle className="h-5 w-5" />
-                  Enviar pedido por WhatsApp
-                </a>
+                  {submitting
+                    ? 'Enviando pedido al local...'
+                    : 'Enviar pedido por WhatsApp'}
+                </button>
 
                 <button
                   type="button"

@@ -15,6 +15,8 @@ import {
 import { useRestaurant } from '@/context/RestaurantContext';
 import { copyToClipboard, formatPrice } from '@/lib/format';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { AuthFallbackNotice } from '@/components/ui/AuthFallbackNotice';
+import type { SignInResult } from '@/lib/firebase';
 import type { MetodoPago, QrContext } from '@/types/restaurant';
 
 interface CloseAccountModalProps {
@@ -33,6 +35,8 @@ export function CloseAccountModal({
   const [factura, setFactura] = useState(false);
   const [done, setDone] = useState(false);
   const [copiedAlias, setCopiedAlias] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [authFallback, setAuthFallback] = useState<SignInResult | null>(null);
 
   const mesaKey = qrContext.mesaId ?? 'BARRA';
 
@@ -62,9 +66,20 @@ export function CloseAccountModal({
     }));
   }, [activeOrders, cart]);
 
-  const handleCloseAccount = () => {
-    closeMesaAccount(mesaKey, metodo, factura);
-    setDone(true);
+  const handleCloseAccount = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setAuthFallback(null);
+    try {
+      const res = await closeMesaAccount(mesaKey, metodo, factura);
+      if (res.ok) {
+        setDone(true);
+      } else if (res.authFallback) {
+        setAuthFallback(res.authFallback);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleCopyAlias = async () => {
@@ -84,6 +99,7 @@ export function CloseAccountModal({
       open={open}
       onClose={() => {
         setDone(false);
+        setAuthFallback(null);
         onClose();
       }}
       title={done ? '¡Gracias por visitarnos!' : `Cerrar cuenta · ${qrContext.label}`}
@@ -216,12 +232,18 @@ export function CloseAccountModal({
               </span>
             </button>
 
+            <AuthFallbackNotice
+              fallback={authFallback}
+              onRetry={handleCloseAccount}
+            />
+
             <button
               type="button"
+              disabled={submitting}
               onClick={handleCloseAccount}
-              className="flex h-14 w-full items-center justify-center rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover"
+              className="flex h-14 w-full items-center justify-center rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
             >
-              Confirmar cierre de cuenta
+              {submitting ? 'Enviando aviso...' : 'Confirmar cierre de cuenta'}
             </button>
           </div>
         ) : (

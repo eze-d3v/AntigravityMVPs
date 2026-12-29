@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import {
   BellRing,
+  Check,
   CheckCircle2,
   Clock,
   ShoppingBag,
@@ -18,7 +19,7 @@ const ESTADO_META: Record<
 > = {
   nuevo: {
     label: 'Nuevo',
-    style: 'bg-accent-soft text-accent border-accent/30',
+    style: 'bg-accent text-white border-accent shadow-sm',
     next: 'en_preparacion',
     nextLabel: 'Preparar',
   },
@@ -49,9 +50,10 @@ const ESTADO_META: Record<
 
 interface PedidosTabProps {
   scope: 'salon' | 'externos';
+  highlightedOrderId?: string | null;
 }
 
-export function PedidosTab({ scope }: PedidosTabProps) {
+export function PedidosTab({ scope, highlightedOrderId }: PedidosTabProps) {
   const { pedidos, llamados, updatePedidoEstado, resolveLlamado } =
     useRestaurant();
 
@@ -99,7 +101,9 @@ export function PedidosTab({ scope }: PedidosTabProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => resolveLlamado(call.id)}
+                  onClick={() => {
+                    void resolveLlamado(call.id);
+                  }}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-olive px-3.5 text-xs font-semibold text-white"
                 >
                   <CheckCircle2 className="h-4 w-4" />
@@ -113,22 +117,38 @@ export function PedidosTab({ scope }: PedidosTabProps) {
 
       {filtered.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border bg-surface p-10 text-center text-sm text-muted">
-          No hay pedidos en esta sección todavía.
+          No hay pedidos en esta sección todavía. Cuando un cliente envíe un
+          pedido desde su celular, va a sonar y aparecer acá al instante.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {filtered.map((pedido) => {
             const meta = ESTADO_META[pedido.estado];
+            const isNuevo = pedido.estado === 'nuevo';
+            const isHighlighted = highlightedOrderId === pedido.id;
             const isSalon =
               pedido.tipoEntrega === 'mesa' || pedido.tipoEntrega === 'barra';
             return (
               <article
+                id={`pedido-${pedido.id}`}
                 key={pedido.id}
-                className="flex flex-col rounded-3xl border border-border bg-surface p-4 shadow-soft"
+                className={`flex flex-col rounded-3xl border bg-surface p-4 transition-all duration-300 ${
+                  isHighlighted
+                    ? 'border-accent ring-4 ring-accent/30 shadow-elevated'
+                    : isNuevo
+                    ? 'border-accent/60 ring-2 ring-accent/15 shadow-soft'
+                    : 'border-border shadow-soft'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-elevated text-accent">
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                        isNuevo
+                          ? 'bg-accent text-white'
+                          : 'bg-elevated text-accent'
+                      }`}
+                    >
                       {isSalon ? (
                         <Utensils className="h-4 w-4" />
                       ) : (
@@ -157,8 +177,9 @@ export function PedidosTab({ scope }: PedidosTabProps) {
                   </div>
 
                   <span
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${meta.style}`}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold ${meta.style}`}
                   >
+                    {isNuevo && <Check className="h-3 w-3 stroke-[3]" />}
                     {meta.label}
                   </span>
                 </div>
@@ -174,16 +195,25 @@ export function PedidosTab({ scope }: PedidosTabProps) {
                   </p>
                 )}
 
+                {pedido.notas && (
+                  <p className="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-ink">
+                    Nota: {pedido.notas}
+                  </p>
+                )}
+
                 <ul className="mt-3 space-y-1 border-t border-border/70 pt-3 text-xs">
                   {pedido.items.map((it, idx) => (
                     <li
                       key={`${it.itemId}-${idx}`}
-                      className="flex justify-between"
+                      className="flex justify-between gap-2"
                     >
                       <span className="text-ink">
                         <strong>{it.cantidad}x</strong> {it.nombre}
+                        {it.notas ? (
+                          <span className="ml-1 text-muted">({it.notas})</span>
+                        ) : null}
                       </span>
-                      <span className="text-muted">
+                      <span className="shrink-0 text-muted">
                         {formatPrice(it.precioUnitario * it.cantidad)}
                       </span>
                     </li>
@@ -205,7 +235,9 @@ export function PedidosTab({ scope }: PedidosTabProps) {
                   {meta.next && (
                     <button
                       type="button"
-                      onClick={() => updatePedidoEstado(pedido.id, meta.next!)}
+                      onClick={() => {
+                        void updatePedidoEstado(pedido.id, meta.next!);
+                      }}
                       className="h-10 rounded-xl bg-accent px-4 text-xs font-semibold text-white transition hover:bg-accent-hover"
                     >
                       {meta.nextLabel}

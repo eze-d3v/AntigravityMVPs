@@ -8,9 +8,31 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  type DocumentData,
+  type Unsubscribe,
+} from 'firebase/firestore';
 import { DEFAULT_CONFIG } from '@/data/config';
 import { INITIAL_COMBOS, INITIAL_MENU } from '@/data/menu';
-import { INITIAL_CLIENTES, INITIAL_PEDIDOS } from '@/data/seed';
+import { INITIAL_CLIENTES } from '@/data/seed';
+import {
+  auth,
+  db,
+  ensureGoogleSignedIn,
+  handleFirestoreError,
+  isAdminUser,
+  OperationType,
+  signOutFirebase,
+  type SignInResult,
+} from '@/lib/firebase';
 import { getTodayIsoDate } from '@/lib/format';
 import { resolveThemeForTime } from '@/lib/status';
 import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '@/lib/storage';
@@ -24,13 +46,14 @@ import type {
   MenuItem,
   MetodoPago,
   Pedido,
+  PedidoItem,
   ResolvedTheme,
   RestaurantConfig,
   ThemePreference,
   TipoEntrega,
 } from '@/types/restaurant';
 
-interface SubmitPedidoInput {
+export interface SubmitPedidoInput {
   tipoEntrega: TipoEntrega;
   mesaId?: string;
   horaExacta?: string;
@@ -44,8 +67,24 @@ interface SubmitPedidoInput {
   costoEnvio?: number;
 }
 
+export interface SubmitPedidoResult {
+  ok: boolean;
+  pedido?: Pedido;
+  authFallback?: SignInResult;
+}
+
+export interface WaiterActionResult {
+  ok: boolean;
+  remainingSec: number;
+  authFallback?: SignInResult;
+}
+
 interface RestaurantContextValue {
   hydrated: boolean;
+  authReady: boolean;
+  realtimeReady: boolean;
+  currentUser: User | null;
+  isAdmin: boolean;
   config: RestaurantConfig;
   menu: MenuItem[];
   combos: ComboOffer[];
@@ -60,12 +99,18 @@ interface RestaurantContextValue {
   resolvedTheme: ResolvedTheme;
   waiterCooldownUntil: number;
 
+  // Autenticación Firebase
+  signInWithGoogle: () => Promise<SignInResult>;
+  signOutUser: () => Promise<void>;
+
   // Tema
   setThemePreference: (pref: ThemePreference) => void;
   cycleThemePreference: () => void;
 
   // Filtros
-  setMenuFilters: (updater: MenuFilters | ((prev: MenuFilters) => MenuFilters)) => void;
+  setMenuFilters: (
+    updater: MenuFilters | ((prev: MenuFilters) => MenuFilters)
+  ) => void;
 
   // Carrito
   addToCart: (item: CartItem) => void;
@@ -74,16 +119,16 @@ interface RestaurantContextValue {
   removeFromCart: (itemId: string) => void;
   clearCart: () => void;
 
-  // Pedidos & Mesa
-  submitPedido: (input: SubmitPedidoInput) => Pedido;
-  updatePedidoEstado: (pedidoId: string, estado: EstadoPedido) => void;
-  callWaiter: (mesaId: string, motivo: string) => { ok: boolean; remainingSec: number };
-  resolveLlamado: (llamadoId: string) => void;
+  // Pedidos & Mesa (Firestore en tiempo real)
+  submitPedido: (input: SubmitPedidoInput) => Promise<SubmitPedidoResult>;
+  updatePedidoEstado: (pedidoId: string, estado: EstadoPedido) => Promise<void>;
+  callWaiter: (mesaId: string, motivo: string) => Promise<WaiterActionResult>;
+  resolveLlamado: (llamadoId: string) => Promise<void>;
   closeMesaAccount: (
     mesaId: string,
     metodoPago: MetodoPago,
     requiereFactura: boolean
-  ) => void;
+  ) => Promise<{ ok: boolean; authFallback?: SignInResult }>;
 
   // Encargado — Menú y demora
   addMenuItem: (item: Omit<MenuItem, 'id'>) => MenuItem;
@@ -107,23 +152,79 @@ const DEFAULT_FILTERS: MenuFilters = {
   ocultarAgotados: false,
 };
 
+const MAX_DISTINCT_CART_ITEMS = 15;
+
+function deserializePedido(data: DocumentData): Pedido {
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items: PedidoItem[] = rawItems.map((it: DocumentData) => ({
+    itemId: String(it.itemId ?? ''),
+    nombre: String(it.nombre ?? ''),
+    cantidad: Number(it.cantidad ?? 1),
+    precioUnitario: Number(it.precioUnitario ?? 0),
+    notas: it.notas ? String(it.notas) : undefined,
+  }));
+
+  return {
+    id: String(data.id ?? ''),
+    codigo: String(data.codigo ?? ''),
+    tipoEntrega: (data.tipoEntrega ?? 'mesa') as TipoEntrega,
+    mesaId: data.mesaId ? String(data.mesaId) : undefined,
+    horaExacta: data.horaExacta ? String(data.horaExacta) : undefined,
+    clienteNombre: data.clienteNombre ? String(data.clienteNombre) : undefined,
+    clienteTelefono: data.clienteTelefono
+      ? String(data.clienteTelefono)
+      : undefined,
+    direccionEnvio: data.direccionEnvio
+      ? String(data.direccionEnvio)
+      : undefined,
+    notas: data.notas ? String(data.notas) : undefined,
+    items,
+    subtotal: Number(data.subtotal ?? 0),
+    costoEnvio: Number(data.costoEnvio ?? 0),
+    total: Number(data.total ?? 0),
+    metodoPago: (data.metodoPago ?? 'efectivo') as MetodoPago,
+    requiereFactura: Boolean(data.requiereFactura),
+    transferenciaConfirmada: Boolean(data.transferenciaConfirmada),
+    estado: (data.estado ?? 'nuevo') as EstadoPedido,
+    createdAt: String(data.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function deserializeLlamado(data: DocumentData): LlamadoMozo {
+  return {
+    id: String(data.id ?? ''),
+    mesaId: String(data.mesaId ?? 'BARRA'),
+    motivo: String(data.motivo ?? 'Asistencia en mesa'),
+    createdAt: String(data.createdAt ?? new Date().toISOString()),
+    resuelto: Boolean(data.resuelto),
+  };
+}
+
 const RestaurantContext = createContext<RestaurantContextValue | null>(null);
 
 export function RestaurantProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [realtimeReady, setRealtimeReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+
   const [config, setConfig] = useState<RestaurantConfig>(DEFAULT_CONFIG);
   const [menu, setMenu] = useState<MenuItem[]>(INITIAL_MENU);
   const [combos, setCombos] = useState<ComboOffer[]>(INITIAL_COMBOS);
-  const [pedidos, setPedidos] = useState<Pedido[]>(INITIAL_PEDIDOS);
+  const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [clientes, setClientes] = useState<ClienteCRM[]>(INITIAL_CLIENTES);
   const [llamados, setLlamados] = useState<LlamadoMozo[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [menuFilters, setMenuFiltersState] = useState<MenuFilters>(DEFAULT_FILTERS);
-  const [themePreference, setThemePreferenceState] = useState<ThemePreference>('auto');
+  const [menuFilters, setMenuFiltersState] =
+    useState<MenuFilters>(DEFAULT_FILTERS);
+  const [themePreference, setThemePreferenceState] =
+    useState<ThemePreference>('auto');
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
   const [waiterCooldownUntil, setWaiterCooldownUntil] = useState<number>(0);
 
-  // Hidratación inicial desde localStorage (solo cliente)
+  const isAdmin = useMemo(() => isAdminUser(currentUser), [currentUser]);
+
+  // Hidratación inicial desde localStorage (config, menú, carrito, tema)
   useEffect(() => {
     const savedConfig = loadFromStorage<RestaurantConfig>(
       STORAGE_KEYS.config,
@@ -141,12 +242,18 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       },
       zonasQr: {
         mesa: { ...DEFAULT_CONFIG.zonasQr.mesa, ...savedConfig.zonasQr?.mesa },
-        barra: { ...DEFAULT_CONFIG.zonasQr.barra, ...savedConfig.zonasQr?.barra },
+        barra: {
+          ...DEFAULT_CONFIG.zonasQr.barra,
+          ...savedConfig.zonasQr?.barra,
+        },
       },
       faqs: savedConfig.faqs?.length ? savedConfig.faqs : DEFAULT_CONFIG.faqs,
     });
     const defaultZonasById = new Map(INITIAL_MENU.map((m) => [m.id, m.zonas]));
-    const savedMenu = loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU);
+    const savedMenu = loadFromStorage<MenuItem[]>(
+      STORAGE_KEYS.menu,
+      INITIAL_MENU
+    );
     setMenu(
       savedMenu.map((item) => ({
         ...item,
@@ -157,9 +264,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       }))
     );
     setCombos(loadFromStorage<ComboOffer[]>(STORAGE_KEYS.combos, INITIAL_COMBOS));
-    setPedidos(loadFromStorage<Pedido[]>(STORAGE_KEYS.pedidos, INITIAL_PEDIDOS));
-    setClientes(loadFromStorage<ClienteCRM[]>(STORAGE_KEYS.clientes, INITIAL_CLIENTES));
-    setLlamados(loadFromStorage<LlamadoMozo[]>(STORAGE_KEYS.llamados, []));
+    setClientes(
+      loadFromStorage<ClienteCRM[]>(STORAGE_KEYS.clientes, INITIAL_CLIENTES)
+    );
     setCart(loadFromStorage<CartItem[]>(STORAGE_KEYS.cart, []));
     setMenuFiltersState(
       loadFromStorage<MenuFilters>(STORAGE_KEYS.filters, DEFAULT_FILTERS)
@@ -173,6 +280,84 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       loadFromStorage<number>(STORAGE_KEYS.waiterCooldown, 0)
     );
     setHydrated(true);
+  }, []);
+
+  // Sincronización en tiempo real de pedidos y llamados vía Firestore (gateado por onAuthStateChanged)
+  useEffect(() => {
+    let unsubPedidos: Unsubscribe | null = null;
+    let unsubLlamados: Unsubscribe | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      unsubPedidos?.();
+      unsubPedidos = null;
+      unsubLlamados?.();
+      unsubLlamados = null;
+
+      setCurrentUser(user);
+      setAuthReady(true);
+      setRealtimeReady(false);
+
+      if (!user) {
+        setPedidos([]);
+        setLlamados([]);
+        return;
+      }
+
+      const admin = isAdminUser(user);
+      const pedidosQuery = admin
+        ? collection(db, 'pedidos')
+        : query(collection(db, 'pedidos'), where('customerUid', '==', user.uid));
+      const llamadosQuery = admin
+        ? collection(db, 'llamados')
+        : query(
+            collection(db, 'llamados'),
+            where('customerUid', '==', user.uid)
+          );
+
+      unsubPedidos = onSnapshot(
+        pedidosQuery,
+        (snap) => {
+          const next = snap.docs
+            .map((d) => deserializePedido(d.data()))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setPedidos(next);
+          setRealtimeReady(true);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'pedidos')
+      );
+
+      unsubLlamados = onSnapshot(
+        llamadosQuery,
+        (snap) => {
+          const next = snap.docs
+            .map((d) => deserializeLlamado(d.data()))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setLlamados(next);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'llamados')
+      );
+    });
+
+    return () => {
+      unsubPedidos?.();
+      unsubLlamados?.();
+      unsubAuth();
+    };
+  }, []);
+
+  // Sincronización entre pestañas del mismo navegador para menú y config
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.menu && e.newValue) {
+        setMenu(loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU));
+      } else if (e.key === STORAGE_KEYS.config && e.newValue) {
+        setConfig(
+          loadFromStorage<RestaurantConfig>(STORAGE_KEYS.config, DEFAULT_CONFIG)
+        );
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   // Aplicación de tema automático/manual al <html>
@@ -211,18 +396,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (!hydrated) return;
-    saveToStorage(STORAGE_KEYS.pedidos, pedidos);
-  }, [hydrated, pedidos]);
-
-  useEffect(() => {
-    if (!hydrated) return;
     saveToStorage(STORAGE_KEYS.clientes, clientes);
   }, [hydrated, clientes]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    saveToStorage(STORAGE_KEYS.llamados, llamados);
-  }, [hydrated, llamados]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -243,6 +418,14 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     if (!hydrated) return;
     saveToStorage(STORAGE_KEYS.waiterCooldown, waiterCooldownUntil);
   }, [hydrated, waiterCooldownUntil]);
+
+  const signInWithGoogle = useCallback(async () => {
+    return ensureGoogleSignedIn();
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    await signOutFirebase();
+  }, []);
 
   const setThemePreference = useCallback((pref: ThemePreference) => {
     setThemePreferenceState(pref);
@@ -269,11 +452,14 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       if (existing) {
         return prev.map((c) =>
           c.itemId === item.itemId
-            ? { ...c, cantidad: c.cantidad + item.cantidad }
+            ? { ...c, cantidad: Math.min(99, c.cantidad + item.cantidad) }
             : c
         );
       }
-      return [...prev, item];
+      if (prev.length >= MAX_DISTINCT_CART_ITEMS) {
+        return prev;
+      }
+      return [...prev, { ...item, cantidad: Math.min(99, item.cantidad) }];
     });
   }, []);
 
@@ -285,10 +471,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         if (idx >= 0) {
           next[idx] = {
             ...next[idx],
-            cantidad: next[idx].cantidad + incoming.cantidad,
+            cantidad: Math.min(99, next[idx].cantidad + incoming.cantidad),
           };
-        } else {
-          next.push(incoming);
+        } else if (next.length < MAX_DISTINCT_CART_ITEMS) {
+          next.push({ ...incoming, cantidad: Math.min(99, incoming.cantidad) });
         }
       }
       return next;
@@ -299,7 +485,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setCart((prev) =>
       prev
         .map((c) =>
-          c.itemId === itemId ? { ...c, cantidad: c.cantidad + delta } : c
+          c.itemId === itemId
+            ? { ...c, cantidad: Math.min(99, c.cantidad + delta) }
+            : c
         )
         .filter((c) => c.cantidad > 0)
     );
@@ -317,60 +505,107 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   );
 
   const cartSubtotal = useMemo(
-    () => cart.reduce((acc, item) => acc + item.precioUnitario * item.cantidad, 0),
+    () =>
+      cart.reduce((acc, item) => acc + item.precioUnitario * item.cantidad, 0),
     [cart]
   );
 
   const submitPedido = useCallback(
-    (input: SubmitPedidoInput): Pedido => {
-      const subtotal = cart.reduce(
-        (acc, c) => acc + c.precioUnitario * c.cantidad,
-        0
+    async (input: SubmitPedidoInput): Promise<SubmitPedidoResult> => {
+      if (cart.length === 0) {
+        return { ok: false };
+      }
+
+      const signInRes = await ensureGoogleSignedIn();
+      if (!signInRes.user) {
+        return { ok: false, authFallback: signInRes };
+      }
+
+      const clippedItems = cart.slice(0, MAX_DISTINCT_CART_ITEMS).map((c) => ({
+        itemId: String(c.itemId).slice(0, 80),
+        nombre: String(c.nombre).slice(0, 160),
+        cantidad: Math.max(1, Math.min(99, Math.round(c.cantidad))),
+        precioUnitario: Math.max(
+          0,
+          Math.min(10_000_000, Math.round(c.precioUnitario))
+        ),
+        notas: String(c.notas ?? '')
+          .trim()
+          .slice(0, 300),
+      }));
+
+      const subtotal = Math.min(
+        50_000_000,
+        clippedItems.reduce((acc, c) => acc + c.precioUnitario * c.cantidad, 0)
       );
-      const costoEnvio = input.costoEnvio ?? 0;
-      const newOrder: Pedido = {
-        id: `ped-${Date.now()}`,
-        codigo: `BO-${Math.floor(100 + Math.random() * 900)}`,
+      const costoEnvio = Math.max(
+        0,
+        Math.min(5_000_000, Math.round(input.costoEnvio ?? 0))
+      );
+      const total = subtotal + costoEnvio;
+
+      const id = `ped-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const codigo = `BO-${Math.floor(100 + Math.random() * 900)}`;
+      const createdAt = new Date().toISOString();
+
+      const firestoreDoc = {
+        id,
+        codigo,
+        customerUid: signInRes.user.uid,
         tipoEntrega: input.tipoEntrega,
-        mesaId: input.mesaId,
-        horaExacta: input.horaExacta,
-        clienteNombre: input.clienteNombre,
-        clienteTelefono: input.clienteTelefono,
-        direccionEnvio: input.direccionEnvio,
-        notas: input.notas,
-        items: cart.map((c) => ({
-          itemId: c.itemId,
-          nombre: c.nombre,
-          cantidad: c.cantidad,
-          precioUnitario: c.precioUnitario,
-          notas: c.notas,
-        })),
+        mesaId: String(input.mesaId ?? '')
+          .trim()
+          .slice(0, 32),
+        horaExacta: String(input.horaExacta ?? '')
+          .trim()
+          .slice(0, 20),
+        clienteNombre: String(input.clienteNombre ?? '')
+          .trim()
+          .slice(0, 120),
+        clienteTelefono: String(input.clienteTelefono ?? '')
+          .trim()
+          .slice(0, 40),
+        direccionEnvio: String(input.direccionEnvio ?? '')
+          .trim()
+          .slice(0, 240),
+        notas: String(input.notas ?? '')
+          .trim()
+          .slice(0, 500),
+        items: clippedItems,
         subtotal,
         costoEnvio,
-        total: subtotal + costoEnvio,
+        total,
         metodoPago: input.metodoPago,
-        requiereFactura: input.requiereFactura,
-        transferenciaConfirmada: input.transferenciaConfirmada,
-        estado: 'nuevo',
-        createdAt: new Date().toISOString(),
+        requiereFactura: Boolean(input.requiereFactura),
+        transferenciaConfirmada: Boolean(input.transferenciaConfirmada),
+        estado: 'nuevo' as EstadoPedido,
+        createdAt,
       };
-      setPedidos((prev) => [newOrder, ...prev]);
-      return newOrder;
+
+      try {
+        await setDoc(doc(db, 'pedidos', id), firestoreDoc);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `pedidos/${id}`);
+      }
+
+      return { ok: true, pedido: deserializePedido(firestoreDoc) };
     },
     [cart]
   );
 
   const updatePedidoEstado = useCallback(
-    (pedidoId: string, estado: EstadoPedido) => {
-      setPedidos((prev) =>
-        prev.map((p) => (p.id === pedidoId ? { ...p, estado } : p))
-      );
+    async (pedidoId: string, estado: EstadoPedido) => {
+      try {
+        await updateDoc(doc(db, 'pedidos', pedidoId), { estado });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `pedidos/${pedidoId}`);
+      }
     },
     []
   );
 
   const callWaiter = useCallback(
-    (mesaId: string, motivo: string) => {
+    async (mesaId: string, motivo: string): Promise<WaiterActionResult> => {
       const now = Date.now();
       if (waiterCooldownUntil > now) {
         return {
@@ -378,38 +613,75 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           remainingSec: Math.ceil((waiterCooldownUntil - now) / 1000),
         };
       }
-      const nextCooldown = now + 60_000; // 60s anti-spam
+
+      const signInRes = await ensureGoogleSignedIn();
+      if (!signInRes.user) {
+        return { ok: false, remainingSec: 0, authFallback: signInRes };
+      }
+
+      const id = `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const firestoreCall = {
+        id,
+        customerUid: signInRes.user.uid,
+        mesaId: (mesaId.trim() || 'BARRA').slice(0, 32),
+        motivo: (motivo.trim() || 'Asistencia en mesa').slice(0, 240),
+        resuelto: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await setDoc(doc(db, 'llamados', id), firestoreCall);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `llamados/${id}`);
+      }
+
+      const nextCooldown = Date.now() + 60_000;
       setWaiterCooldownUntil(nextCooldown);
-      setLlamados((prev) => [
-        {
-          id: `call-${now}`,
-          mesaId,
-          motivo: motivo.trim() || 'Asistencia en mesa',
-          createdAt: new Date(now).toISOString(),
-          resuelto: false,
-        },
-        ...prev,
-      ]);
       return { ok: true, remainingSec: 60 };
     },
     [waiterCooldownUntil]
   );
 
-  const resolveLlamado = useCallback((llamadoId: string) => {
-    setLlamados((prev) =>
-      prev.map((l) => (l.id === llamadoId ? { ...l, resuelto: true } : l))
-    );
+  const resolveLlamado = useCallback(async (llamadoId: string) => {
+    try {
+      await updateDoc(doc(db, 'llamados', llamadoId), { resuelto: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `llamados/${llamadoId}`);
+    }
   }, []);
 
   const closeMesaAccount = useCallback(
-    (mesaId: string, metodoPago: MetodoPago, requiereFactura: boolean) => {
-      setPedidos((prev) =>
-        prev.map((p) =>
-          p.mesaId === mesaId && p.estado !== 'cerrado'
-            ? { ...p, metodoPago, requiereFactura, estado: 'cerrado' }
-            : p
-        )
-      );
+    async (
+      mesaId: string,
+      metodoPago: MetodoPago,
+      requiereFactura: boolean
+    ): Promise<{ ok: boolean; authFallback?: SignInResult }> => {
+      const signInRes = await ensureGoogleSignedIn();
+      if (!signInRes.user) {
+        return { ok: false, authFallback: signInRes };
+      }
+
+      const id = `bill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const motivo = `Solicita la cuenta · Pago: ${metodoPago}${
+        requiereFactura ? ' · Con factura A/B' : ''
+      }`.slice(0, 240);
+
+      const firestoreCall = {
+        id,
+        customerUid: signInRes.user.uid,
+        mesaId: (mesaId.trim() || 'BARRA').slice(0, 32),
+        motivo,
+        resuelto: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await setDoc(doc(db, 'llamados', id), firestoreCall);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `llamados/${id}`);
+      }
+
+      return { ok: true };
     },
     []
   );
@@ -484,9 +756,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setConfig(DEFAULT_CONFIG);
     setMenu(INITIAL_MENU);
     setCombos(INITIAL_COMBOS);
-    setPedidos(INITIAL_PEDIDOS);
     setClientes(INITIAL_CLIENTES);
-    setLlamados([]);
     setCart([]);
     setMenuFiltersState(DEFAULT_FILTERS);
     setThemePreferenceState('auto');
@@ -495,6 +765,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   const value: RestaurantContextValue = {
     hydrated,
+    authReady,
+    realtimeReady,
+    currentUser,
+    isAdmin,
     config,
     menu,
     combos,
@@ -508,6 +782,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     themePreference,
     resolvedTheme,
     waiterCooldownUntil,
+    signInWithGoogle,
+    signOutUser,
     setThemePreference,
     cycleThemePreference,
     setMenuFilters,

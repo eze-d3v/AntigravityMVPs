@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { BellRing, CheckCircle2, Clock } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { AuthFallbackNotice } from '@/components/ui/AuthFallbackNotice';
+import type { SignInResult } from '@/lib/firebase';
 import type { QrContext } from '@/types/restaurant';
 
 interface WaiterCallModalProps {
@@ -35,6 +37,8 @@ export function WaiterCallModal({
   const [motivo, setMotivo] = useState('');
   const [sent, setSent] = useState(false);
   const [remaining, setRemaining] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [authFallback, setAuthFallback] = useState<SignInResult | null>(null);
 
   useEffect(() => {
     const tick = () => {
@@ -49,10 +53,19 @@ export function WaiterCallModal({
   const isBarra = qrContext.tipo === 'barra';
   const motivos = isBarra ? MOTIVOS_BARRA : MOTIVOS_MESA;
 
-  const handleConfirm = () => {
-    const res = callWaiter(qrContext.mesaId ?? 'BARRA', motivo);
-    if (res.ok) {
-      setSent(true);
+  const handleConfirm = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setAuthFallback(null);
+    try {
+      const res = await callWaiter(qrContext.mesaId ?? 'BARRA', motivo);
+      if (res.ok) {
+        setSent(true);
+      } else if (res.authFallback) {
+        setAuthFallback(res.authFallback);
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -61,6 +74,7 @@ export function WaiterCallModal({
       open={open}
       onClose={() => {
         setSent(false);
+        setAuthFallback(null);
         onClose();
       }}
       title={isBarra ? 'Avisar al bartender' : `Llamar al mozo · ${qrContext.label}`}
@@ -122,13 +136,19 @@ export function WaiterCallModal({
               className="h-12 w-full rounded-2xl border border-border bg-bg px-4 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none"
             />
 
+            <AuthFallbackNotice
+              fallback={authFallback}
+              onRetry={handleConfirm}
+            />
+
             <button
               type="button"
+              disabled={submitting}
               onClick={handleConfirm}
-              className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover"
+              className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
             >
               <BellRing className="h-5 w-5" />
-              Enviar aviso ahora
+              {submitting ? 'Enviando aviso...' : 'Enviar aviso ahora'}
             </button>
           </div>
         )}
