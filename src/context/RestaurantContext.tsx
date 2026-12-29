@@ -85,10 +85,12 @@ interface RestaurantContextValue {
     requiereFactura: boolean
   ) => void;
 
-  // Encargado — Menú
+  // Encargado — Menú y demora
   addMenuItem: (item: Omit<MenuItem, 'id'>) => MenuItem;
   toggleMenuItemDisponible: (itemId: string) => void;
+  updateMenuItemPrice: (itemId: string, precio: number) => void;
   deleteMenuItem: (itemId: string) => void;
+  updateDemoraEstimada: (minutos: number) => void;
 
   // Encargado — Clientes CRM
   addCliente: (cliente: Omit<ClienteCRM, 'id' | 'frecuente'>) => void;
@@ -143,7 +145,17 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       },
       faqs: savedConfig.faqs?.length ? savedConfig.faqs : DEFAULT_CONFIG.faqs,
     });
-    setMenu(loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU));
+    const defaultZonasById = new Map(INITIAL_MENU.map((m) => [m.id, m.zonas]));
+    const savedMenu = loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU);
+    setMenu(
+      savedMenu.map((item) => ({
+        ...item,
+        zonas:
+          Array.isArray(item.zonas) && item.zonas.length > 0
+            ? item.zonas
+            : defaultZonasById.get(item.id) ?? ['salon', 'barra', 'delivery'],
+      }))
+    );
     setCombos(loadFromStorage<ComboOffer[]>(STORAGE_KEYS.combos, INITIAL_COMBOS));
     setPedidos(loadFromStorage<Pedido[]>(STORAGE_KEYS.pedidos, INITIAL_PEDIDOS));
     setClientes(loadFromStorage<ClienteCRM[]>(STORAGE_KEYS.clientes, INITIAL_CLIENTES));
@@ -419,8 +431,20 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
   }, []);
 
+  const updateMenuItemPrice = useCallback((itemId: string, precio: number) => {
+    const safePrice = Math.max(0, Math.round(precio));
+    setMenu((prev) =>
+      prev.map((m) => (m.id === itemId ? { ...m, precio: safePrice } : m))
+    );
+  }, []);
+
   const deleteMenuItem = useCallback((itemId: string) => {
     setMenu((prev) => prev.filter((m) => m.id !== itemId));
+  }, []);
+
+  const updateDemoraEstimada = useCallback((minutos: number) => {
+    const safeMin = Math.max(5, Math.min(180, Math.round(minutos)));
+    setConfig((prev) => ({ ...prev, demoraEstimadaMin: safeMin }));
   }, []);
 
   const addCliente = useCallback(
@@ -499,7 +523,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     closeMesaAccount,
     addMenuItem,
     toggleMenuItemDisponible,
+    updateMenuItemPrice,
     deleteMenuItem,
+    updateDemoraEstimada,
     addCliente,
     incrementClienteVisita,
     updateConfig,

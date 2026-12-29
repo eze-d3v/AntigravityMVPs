@@ -1,11 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
+import { Check, Clock, Minus, Plus, Trash2 } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
-import { formatPrice } from '@/lib/format';
 import { SafeImage } from '@/components/ui/SafeImage';
-import type { DietaryTag, MediaKey, MenuCategory } from '@/types/restaurant';
+import type {
+  DietaryTag,
+  MediaKey,
+  MenuCategory,
+  MenuZona,
+} from '@/types/restaurant';
 
 const CATEGORIES: MenuCategory[] = [
   'entradas',
@@ -14,6 +18,12 @@ const CATEGORIES: MenuCategory[] = [
   'picadas',
   'bebidas',
   'postres',
+];
+
+const ZONAS: { id: MenuZona; label: string }[] = [
+  { id: 'salon', label: 'Salón' },
+  { id: 'barra', label: 'Barra' },
+  { id: 'delivery', label: 'Delivery' },
 ];
 
 const TAGS: DietaryTag[] = ['Vegano', 'Sin TACC', 'Sin alcohol', 'Para compartir'];
@@ -28,19 +38,39 @@ const DEFAULT_MEDIA_BY_CAT: Record<MenuCategory, MediaKey> = {
 };
 
 export function MenuExpressTab() {
-  const { menu, addMenuItem, toggleMenuItemDisponible, deleteMenuItem } =
-    useRestaurant();
+  const {
+    config,
+    menu,
+    addMenuItem,
+    toggleMenuItemDisponible,
+    updateMenuItemPrice,
+    deleteMenuItem,
+    updateDemoraEstimada,
+  } = useRestaurant();
 
   const [showForm, setShowForm] = useState(false);
   const [nombre, setNombre] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [precio, setPrecio] = useState('');
   const [categoria, setCategoria] = useState<MenuCategory>('principales');
+  const [zonas, setZonas] = useState<MenuZona[]>(['salon', 'delivery']);
   const [etiquetas, setEtiquetas] = useState<DietaryTag[]>([]);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const toggleTag = (tag: DietaryTag) => {
     setEtiquetas((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleZona = (z: MenuZona) => {
+    setZonas((prev) =>
+      prev.includes(z)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== z)
+          : prev
+        : [...prev, z]
     );
   };
 
@@ -54,6 +84,7 @@ export function MenuExpressTab() {
         descripcion.trim() || 'Preparación del día hecha al momento.',
       precio: numericPrice,
       categoria,
+      zonas,
       etiquetas,
       imagenKey: DEFAULT_MEDIA_BY_CAT[categoria],
       disponible: true,
@@ -61,19 +92,67 @@ export function MenuExpressTab() {
     setNombre('');
     setDescripcion('');
     setPrecio('');
+    setZonas(['salon', 'delivery']);
     setEtiquetas([]);
     setShowForm(false);
   };
 
+  const savePrice = (itemId: string) => {
+    const raw = priceDrafts[itemId];
+    if (raw === undefined) return;
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || numeric < 0) return;
+    updateMenuItemPrice(itemId, numeric);
+    setSavedId(itemId);
+    window.setTimeout(() => setSavedId(null), 1400);
+  };
+
   return (
     <div className="space-y-5">
+      {/* Control rápido de demora en vivo */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-soft">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+            <Clock className="h-5 w-5" />
+          </span>
+          <div>
+            <p className="text-sm font-bold text-ink">Demora en cocina</p>
+            <p className="text-xs text-muted">
+              Se actualiza en vivo en el Hub y en cada mesa.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-2xl border border-border bg-elevated p-1.5">
+          <button
+            type="button"
+            onClick={() => updateDemoraEstimada(config.demoraEstimadaMin - 5)}
+            aria-label="Restar 5 minutos"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface text-ink shadow-sm"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <span className="min-w-[68px] text-center font-serif text-lg font-bold text-ink">
+            {config.demoraEstimadaMin} min
+          </span>
+          <button
+            type="button"
+            onClick={() => updateDemoraEstimada(config.demoraEstimadaMin + 5)}
+            aria-label="Sumar 5 minutos"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface text-ink shadow-sm"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-serif text-xl font-semibold">
-            Control express de la carta ({menu.length})
+            Stock y precios ({menu.length})
           </h2>
           <p className="text-xs text-muted">
-            Los cambios se reflejan al instante en la vista de clientes.
+            Pausá/activá con un toque o editá el precio al instante.
           </p>
         </div>
 
@@ -120,7 +199,7 @@ export function MenuExpressTab() {
             className="h-11 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm focus:border-accent focus:outline-none"
           />
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={categoria}
               onChange={(e) => setCategoria(e.target.value as MenuCategory)}
@@ -133,12 +212,32 @@ export function MenuExpressTab() {
               ))}
             </select>
 
+            <span className="text-[11px] font-bold uppercase text-muted">
+              Zonas:
+            </span>
+            {ZONAS.map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                onClick={() => toggleZona(z.id)}
+                className={`h-9 rounded-xl border px-3 text-xs font-semibold transition ${
+                  zonas.includes(z.id)
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-border bg-elevated text-muted'
+                }`}
+              >
+                {z.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
             {TAGS.map((tag) => (
               <button
                 key={tag}
                 type="button"
                 onClick={() => toggleTag(tag)}
-                className={`h-10 rounded-xl border px-3 text-xs font-semibold transition ${
+                className={`h-9 rounded-xl border px-3 text-xs font-semibold transition ${
                   etiquetas.includes(tag)
                     ? 'border-olive bg-olive text-white'
                     : 'border-border bg-elevated text-ink'
@@ -159,46 +258,79 @@ export function MenuExpressTab() {
       )}
 
       <div className="space-y-2.5">
-        {menu.map((item) => (
-          <div
-            key={item.id}
-            className={`flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-3 shadow-sm transition ${
-              !item.disponible ? 'opacity-70' : ''
-            }`}
-          >
-            <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl">
-              <SafeImage mediaKey={item.imagenKey} className="h-full w-full" />
-            </div>
+        {menu.map((item) => {
+          const draftPrice = priceDrafts[item.id] ?? String(item.precio);
+          const dirty = draftPrice !== String(item.precio);
+          return (
+            <div
+              key={item.id}
+              className={`flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-3 shadow-sm transition ${
+                !item.disponible ? 'opacity-75' : ''
+              }`}
+            >
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl">
+                <SafeImage mediaKey={item.imagenKey} className="h-full w-full" />
+              </div>
 
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-ink">
-                {item.nombre}
-              </p>
-              <p className="text-xs text-muted">
-                {item.categoria} ·{' '}
-                <strong className="text-ink">{formatPrice(item.precio)}</strong>
-              </p>
-            </div>
+              <div className="min-w-[140px] flex-1">
+                <p className="truncate text-sm font-semibold text-ink">
+                  {item.nombre}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {item.zonas?.map((z) => (
+                    <span
+                      key={z}
+                      className="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-semibold uppercase text-muted"
+                    >
+                      {z}
+                    </span>
+                  ))}
+                </div>
+              </div>
 
-            <div className="flex items-center gap-2">
+              {/* Edición rápida de precio */}
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={draftPrice}
+                  onChange={(e) =>
+                    setPriceDrafts((prev) => ({
+                      ...prev,
+                      [item.id]: e.target.value,
+                    }))
+                  }
+                  aria-label={`Precio de ${item.nombre}`}
+                  className="h-10 w-24 rounded-xl border border-border bg-bg px-2.5 text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                />
+                {(dirty || savedId === item.id) && (
+                  <button
+                    type="button"
+                    onClick={() => savePrice(item.id)}
+                    aria-label="Guardar precio"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-olive text-white"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Switch grande ON/OFF de stock */}
               <button
                 type="button"
+                role="switch"
+                aria-checked={item.disponible}
                 onClick={() => toggleMenuItemDisponible(item.id)}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
-                  item.disponible
-                    ? 'border-olive/30 bg-olive-soft text-olive'
-                    : 'border-border bg-elevated text-muted'
+                className={`relative h-9 w-16 shrink-0 rounded-full transition ${
+                  item.disponible ? 'bg-olive' : 'bg-elevated ring-1 ring-border'
                 }`}
               >
-                {item.disponible ? (
-                  <>
-                    <Eye className="h-3.5 w-3.5" /> Disponible
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5" /> Pausado
-                  </>
-                )}
+                <span
+                  className={`absolute top-1 h-7 w-7 rounded-full bg-white shadow transition ${
+                    item.disponible ? 'left-8' : 'left-1'
+                  }`}
+                />
               </button>
 
               <button
@@ -210,8 +342,8 @@ export function MenuExpressTab() {
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

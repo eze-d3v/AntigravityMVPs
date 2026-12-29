@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import {
+  ArrowLeft,
   Flame,
   Moon,
   ShoppingBag,
@@ -17,11 +18,19 @@ import type { QrContext } from '@/types/restaurant';
 
 interface NavbarProps {
   qrContext?: QrContext;
+  backHref?: string;
+  pageLabel?: string;
   onOpenCart?: () => void;
   rightSlot?: React.ReactNode;
 }
 
-export function Navbar({ qrContext, onOpenCart, rightSlot }: NavbarProps) {
+export function Navbar({
+  qrContext,
+  backHref,
+  pageLabel,
+  onOpenCart,
+  rightSlot,
+}: NavbarProps) {
   const { config, cartCount, themePreference, resolvedTheme, cycleThemePreference } =
     useRestaurant();
   const status = getRestaurantLiveStatus(config);
@@ -34,20 +43,36 @@ export function Navbar({ qrContext, onOpenCart, rightSlot }: NavbarProps) {
       : 'Tema oscuro fijo';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/80 bg-bg/90 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-bg/90 backdrop-blur-md print:hidden">
       <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-2 px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-ink transition hover:opacity-85"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-accent text-white shadow-sm">
-              <Flame className="h-5 w-5" />
+          {backHref ? (
+            <Link
+              href={backHref}
+              aria-label="Volver"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink transition hover:bg-elevated"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          ) : (
+            <Link
+              href="/"
+              className="flex items-center gap-2 text-ink transition hover:opacity-85"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-accent text-white shadow-sm">
+                <Flame className="h-5 w-5" />
+              </span>
+              <span className="truncate font-serif text-lg font-semibold tracking-tight">
+                {config.nombre}
+              </span>
+            </Link>
+          )}
+
+          {backHref && (
+            <span className="truncate font-serif text-lg font-semibold tracking-tight text-ink">
+              {pageLabel ?? config.nombre}
             </span>
-            <span className="truncate font-serif text-lg font-semibold tracking-tight">
-              {config.nombre}
-            </span>
-          </Link>
+          )}
 
           {qrContext && qrContext.tipo !== 'general' && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-olive-soft px-2.5 py-1 text-xs font-semibold text-olive">

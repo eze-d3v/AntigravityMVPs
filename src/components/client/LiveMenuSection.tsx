@@ -1,13 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import {
-  EyeOff,
-  Plus,
-  Search,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { EyeOff, Search, Sparkles, X } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
 import { formatPrice } from '@/lib/format';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -15,7 +9,7 @@ import type {
   DietaryTag,
   MenuCategory,
   MenuItem,
-  QrContext,
+  MenuZona,
 } from '@/types/restaurant';
 
 const CATEGORY_LABELS: Record<MenuCategory | 'todas', string> = {
@@ -37,48 +31,70 @@ const ALL_TAGS: DietaryTag[] = [
 
 const TAG_STYLE: Record<DietaryTag, string> = {
   Vegano: 'bg-olive-soft text-olive border-olive/25',
-  'Sin TACC': 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30',
-  'Sin alcohol': 'bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-500/30',
+  'Sin TACC':
+    'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30',
+  'Sin alcohol':
+    'bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-500/30',
   'Para compartir': 'bg-accent-soft text-accent border-accent/25',
 };
 
 interface LiveMenuSectionProps {
-  qrContext: QrContext;
+  /** Filtra el menú unificado según la vista actual (salon | barra | delivery) */
+  zoneFilter?: MenuZona;
+  /** En Barra ordena Bebidas y Picadas arriba de todo */
+  prioritizeBarra?: boolean;
+  heading?: string;
   onSelectItem: (item: MenuItem) => void;
-  onQuickAdd: (item: MenuItem) => void;
 }
 
 export function LiveMenuSection({
-  qrContext,
+  zoneFilter,
+  prioritizeBarra = false,
+  heading,
   onSelectItem,
-  onQuickAdd,
 }: LiveMenuSectionProps) {
   const { menu, menuFilters, setMenuFilters } = useRestaurant();
   const [search, setSearch] = useState('');
 
-  // En modo Barra priorizamos Bebidas y Picadas al frente
+  // Menú base filtrado por zona (un solo catálogo, distintas vistas)
+  const zoneMenu = useMemo(() => {
+    if (!zoneFilter) return menu;
+    return menu.filter(
+      (item) => !item.zonas || item.zonas.includes(zoneFilter)
+    );
+  }, [menu, zoneFilter]);
+
+  // Orden de categorías + oculta categorías vacías en esa zona
   const categories: (MenuCategory | 'todas')[] = useMemo(() => {
-    if (qrContext.tipo === 'barra') {
-      return [
-        'todas',
-        'bebidas',
-        'picadas',
-        'entradas',
-        'principales',
-        'guarniciones',
-        'postres',
-      ];
-    }
-    return [
-      'todas',
-      'entradas',
-      'principales',
-      'picadas',
-      'guarniciones',
-      'bebidas',
-      'postres',
-    ];
-  }, [qrContext.tipo]);
+    const order: MenuCategory[] = prioritizeBarra
+      ? [
+          'bebidas',
+          'picadas',
+          'entradas',
+          'guarniciones',
+          'postres',
+          'principales',
+        ]
+      : [
+          'entradas',
+          'principales',
+          'picadas',
+          'guarniciones',
+          'bebidas',
+          'postres',
+        ];
+    const nonEmpty = order.filter((cat) =>
+      zoneMenu.some((item) => item.categoria === cat)
+    );
+    return ['todas', ...nonEmpty];
+  }, [prioritizeBarra, zoneMenu]);
+
+  // Si la categoría guardada no existe en esta zona, mostrar "todas"
+  const activeCategory: MenuCategory | 'todas' = categories.includes(
+    menuFilters.categoria
+  )
+    ? menuFilters.categoria
+    : 'todas';
 
   const toggleTag = (tag: DietaryTag) => {
     setMenuFilters((prev) => ({
@@ -91,12 +107,9 @@ export function LiveMenuSection({
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return menu.filter((item) => {
+    return zoneMenu.filter((item) => {
       if (menuFilters.ocultarAgotados && !item.disponible) return false;
-      if (
-        menuFilters.categoria !== 'todas' &&
-        item.categoria !== menuFilters.categoria
-      ) {
+      if (activeCategory !== 'todas' && item.categoria !== activeCategory) {
         return false;
       }
       if (
@@ -111,13 +124,14 @@ export function LiveMenuSection({
       }
       return true;
     });
-  }, [menu, menuFilters, search]);
+  }, [zoneMenu, menuFilters.ocultarAgotados, menuFilters.etiquetas, activeCategory, search]);
 
-  // Agrupado por categoría cuando se ve "Todo"
   const groupedSections = useMemo(() => {
     const catOrder = categories.filter((c): c is MenuCategory => c !== 'todas');
-    if (menuFilters.categoria !== 'todas') {
-      return [{ categoria: menuFilters.categoria, items: filteredItems }];
+    if (activeCategory !== 'todas') {
+      return [{ categoria: activeCategory, items: filteredItems }].filter(
+        (g) => g.items.length > 0
+      );
     }
     return catOrder
       .map((cat) => ({
@@ -125,7 +139,7 @@ export function LiveMenuSection({
         items: filteredItems.filter((item) => item.categoria === cat),
       }))
       .filter((g) => g.items.length > 0);
-  }, [categories, filteredItems, menuFilters.categoria]);
+  }, [categories, filteredItems, activeCategory]);
 
   const clearFilters = () => {
     setSearch('');
@@ -137,17 +151,16 @@ export function LiveMenuSection({
   };
 
   return (
-    <section id="menu-vivo" className="mx-auto max-w-5xl scroll-mt-20 px-4 pb-12">
+    <section id="menu-vivo" className="mx-auto max-w-5xl scroll-mt-20 px-4 pb-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-            Carta en vivo
-          </p>
-          <h2 className="mt-1 font-serif text-2xl font-semibold tracking-tight sm:text-3xl">
-            {qrContext.tipo === 'barra'
-              ? 'Tragos, picadas y cocina'
-              : 'Elegí tu próximo plato'}
+          <h2 className="font-serif text-2xl font-semibold tracking-tight sm:text-3xl">
+            {heading ??
+              (prioritizeBarra ? 'Bebidas y picadas' : 'La carta')}
           </h2>
+          <p className="text-xs text-muted">
+            Tocá cualquier plato para ver detalle, maridaje y sumar al pedido.
+          </p>
         </div>
 
         <button
@@ -194,12 +207,14 @@ export function LiveMenuSection({
       {/* Categorías */}
       <div className="no-scrollbar -mx-4 mb-2.5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {categories.map((cat) => {
-          const active = menuFilters.categoria === cat;
+          const active = activeCategory === cat;
           return (
             <button
               key={cat}
               type="button"
-              onClick={() => setMenuFilters((prev) => ({ ...prev, categoria: cat }))}
+              onClick={() =>
+                setMenuFilters((prev) => ({ ...prev, categoria: cat }))
+              }
               className={`h-11 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
                 active
                   ? 'bg-ink text-bg shadow-sm'
@@ -212,7 +227,7 @@ export function LiveMenuSection({
         })}
       </div>
 
-      {/* Etiquetas / ingredientes */}
+      {/* Etiquetas / restricciones */}
       <div className="no-scrollbar -mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {ALL_TAGS.map((tag) => {
           const active = menuFilters.etiquetas.includes(tag);
@@ -234,14 +249,11 @@ export function LiveMenuSection({
         })}
       </div>
 
-      {/* Resultados */}
+      {/* Tarjetas minimalistas: SOLO foto, nombre y precio */}
       {groupedSections.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border bg-surface px-6 py-12 text-center">
           <p className="font-serif text-lg font-medium">
-            No encontramos platos con esos filtros
-          </p>
-          <p className="mt-1 text-sm text-muted">
-            Probá quitar alguna etiqueta o limpiar el buscador.
+            No encontramos ítems con esos filtros
           </p>
           <button
             type="button"
@@ -258,88 +270,41 @@ export function LiveMenuSection({
               <h3 className="mb-3 font-serif text-xl font-semibold text-ink">
                 {CATEGORY_LABELS[group.categoria]}
               </h3>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
                 {group.items.map((item) => (
-                  <article
+                  <button
                     key={item.id}
+                    type="button"
                     onClick={() => onSelectItem(item)}
-                    className={`group flex cursor-pointer flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-soft transition ${
+                    className={`group flex flex-col overflow-hidden rounded-3xl border border-border bg-surface text-left shadow-soft transition active:scale-[0.98] ${
                       item.disponible
-                        ? 'hover:-translate-y-0.5 hover:border-accent/50'
-                        : 'opacity-70 grayscale-[35%]'
+                        ? 'hover:border-accent/50'
+                        : 'opacity-65 grayscale-[35%]'
                     }`}
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden">
                       <SafeImage
                         mediaKey={item.imagenKey}
-                        className="h-full w-full transition duration-500 group-hover:scale-105"
+                        className="h-full w-full transition duration-300 group-hover:scale-105"
                       />
                       {!item.disponible && (
                         <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                          <span className="rounded-full bg-surface/95 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-ink shadow">
-                            Agotado por hoy
+                          <span className="rounded-full bg-surface/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-ink">
+                            Agotado
                           </span>
                         </div>
                       )}
-                      {item.destacado && item.disponible && (
-                        <span className="absolute left-3 top-3 rounded-full bg-accent px-2.5 py-1 text-[11px] font-bold text-white shadow">
-                          Favorito
-                        </span>
-                      )}
                     </div>
 
-                    <div className="flex flex-1 flex-col p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <h4 className="font-serif text-lg font-semibold leading-snug text-ink">
-                          {item.nombre}
-                        </h4>
-                        <span className="shrink-0 text-base font-bold text-ink">
-                          {formatPrice(item.precio)}
-                        </span>
-                      </div>
-
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted">
-                        {item.descripcion}
-                      </p>
-
-                      {item.etiquetas.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {item.etiquetas.map((tag) => (
-                            <span
-                              key={tag}
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${TAG_STYLE[tag]}`}
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="mt-auto flex items-center justify-between gap-2 pt-4">
-                        <span className="text-[11px] font-medium text-muted">
-                          {item.disponible
-                            ? 'Ver maridaje y detalle'
-                            : 'Sin stock momentáneo'}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={!item.disponible}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onQuickAdd(item);
-                          }}
-                          className={`inline-flex h-10 items-center gap-1 rounded-2xl px-3.5 text-xs font-semibold transition ${
-                            item.disponible
-                              ? 'bg-ink text-bg hover:bg-accent hover:text-white active:scale-95'
-                              : 'cursor-not-allowed bg-elevated text-muted'
-                          }`}
-                        >
-                          <Plus className="h-4 w-4" />
-                          Agregar
-                        </button>
-                      </div>
+                    <div className="flex flex-1 flex-col justify-between gap-1.5 p-3 sm:p-4">
+                      <h4 className="line-clamp-2 font-serif text-sm font-semibold leading-snug text-ink sm:text-base">
+                        {item.nombre}
+                      </h4>
+                      <span className="text-sm font-bold text-accent sm:text-base">
+                        {formatPrice(item.precio)}
+                      </span>
                     </div>
-                  </article>
+                  </button>
                 ))}
               </div>
             </div>

@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Globe,
   Settings,
+  ShoppingBag,
   SlidersHorizontal,
   Utensils,
   Wine,
@@ -26,15 +27,16 @@ export function DevContextSwitcher() {
   }
 
   const links = [
-    { href: '/', label: 'General', icon: Globe },
+    { href: '/', label: 'Hub /', icon: Globe },
     { href: '/?mesa=12', label: 'Mesa 12', icon: Utensils },
     { href: '/?zona=barra', label: 'Barra', icon: Wine },
+    { href: '/pedir', label: 'Pedir / Delivery', icon: ShoppingBag },
     { href: '/encargado', label: 'Encargado', icon: ClipboardList },
     { href: '/admin', label: 'Admin', icon: Settings },
   ];
 
   return (
-    <div className="fixed left-3 top-20 z-40">
+    <div className="fixed left-3 top-20 z-40 print:hidden">
       {!open ? (
         <button
           type="button"

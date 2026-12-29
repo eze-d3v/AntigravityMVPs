@@ -47,6 +47,8 @@ export type DietaryTag =
   | 'Sin alcohol'
   | 'Para compartir';
 
+export type MenuZona = 'salon' | 'barra' | 'delivery';
+
 export type PerfilSabor = 'fresco' | 'intenso' | 'dulce' | 'clasico';
 
 export interface MenuItem {
@@ -55,6 +57,8 @@ export interface MenuItem {
   descripcion: string;
   precio: number;
   categoria: MenuCategory;
+  /** Zonas/vistas donde aparece este producto (una sola base de menú) */
+  zonas: MenuZona[];
   etiquetas: DietaryTag[];
   imagenKey: MediaKey;
   disponible: boolean;

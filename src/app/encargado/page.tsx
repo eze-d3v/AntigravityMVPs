@@ -3,10 +3,10 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft,
-  ClipboardList,
+  Bike,
   Settings,
   Users,
+  Utensils,
   UtensilsCrossed,
 } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
@@ -14,20 +14,23 @@ import { PedidosTab } from '@/components/encargado/PedidosTab';
 import { MenuExpressTab } from '@/components/encargado/MenuExpressTab';
 import { ClientesCrmTab } from '@/components/encargado/ClientesCrmTab';
 
-type TabId = 'pedidos' | 'menu' | 'clientes';
+type TabId = 'salon' | 'delivery' | 'stock' | 'clientes';
 
 export default function EncargadoPage() {
-  const [tab, setTab] = useState<TabId>('pedidos');
+  const [tab, setTab] = useState<TabId>('salon');
 
   const tabs: { id: TabId; label: string; icon: React.ElementType }[] = [
-    { id: 'pedidos', label: 'Pedidos y llamados', icon: ClipboardList },
-    { id: 'menu', label: 'Control express', icon: UtensilsCrossed },
-    { id: 'clientes', label: 'Clientes (CRM)', icon: Users },
+    { id: 'salon', label: 'Salón / Mesas', icon: Utensils },
+    { id: 'delivery', label: 'Delivery / Retiros', icon: Bike },
+    { id: 'stock', label: 'Stock rápido', icon: UtensilsCrossed },
+    { id: 'clientes', label: 'Clientes', icon: Users },
   ];
 
   return (
     <div className="min-h-screen bg-bg pb-16">
       <Navbar
+        backHref="/"
+        pageLabel="Encargados"
         rightSlot={
           <Link
             href="/admin"
@@ -42,26 +45,19 @@ export default function EncargadoPage() {
       <main className="mx-auto max-w-5xl px-4 pt-6">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <Link
-              href="/"
-              className="mb-1 inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-accent"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Volver a la carta cliente
-            </Link>
             <h1 className="font-serif text-3xl font-semibold tracking-tight">
-              Panel de Encargados
+              Tablero del día
             </h1>
             <p className="text-sm text-muted">
-              Fase 2 · Operativa diaria, disponibilidad y clientes frecuentes (datos locales MVP).
+              Salón, delivery, stock/precios/demora y clientes frecuentes.
             </p>
           </div>
           <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-accent">
-            Fase 2
+            Interno
           </span>
         </div>
 
-        {/* Selector de tabs */}
+        {/* Pestañas simples */}
         <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1">
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -84,8 +80,9 @@ export default function EncargadoPage() {
           })}
         </div>
 
-        {tab === 'pedidos' && <PedidosTab />}
-        {tab === 'menu' && <MenuExpressTab />}
+        {tab === 'salon' && <PedidosTab scope="salon" />}
+        {tab === 'delivery' && <PedidosTab scope="externos" />}
+        {tab === 'stock' && <MenuExpressTab />}
         {tab === 'clientes' && <ClientesCrmTab />}
       </main>
     </div>

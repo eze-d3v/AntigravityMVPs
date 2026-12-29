@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
 import { Navbar } from '@/components/layout/Navbar';
+import { QrGeneratorSection } from '@/components/admin/QrGeneratorSection';
 import type { RestaurantConfig } from '@/types/restaurant';
 
 export default function AdminPage() {
@@ -55,8 +56,8 @@ export default function AdminPage() {
         }
       />
 
-      <main className="mx-auto max-w-4xl px-4 pt-6">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto max-w-4xl px-4 pt-6 print:max-w-none print:p-0">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div>
             <Link
               href="/"
@@ -77,7 +78,7 @@ export default function AdminPage() {
           </span>
         </div>
 
-        <form onSubmit={handleSave} className="space-y-6">
+        <form onSubmit={handleSave} className="space-y-6 print:hidden">
           {/* General & WhatsApp */}
           <section className="space-y-4 rounded-3xl border border-border bg-surface p-5 shadow-soft sm:p-6">
             <h2 className="font-serif text-xl font-semibold">
@@ -448,6 +449,10 @@ export default function AdminPage() {
             </button>
           </div>
         </form>
+
+        <div className="mt-8 print:mt-0">
+          <QrGeneratorSection restaurantName={draft.nombre} />
+        </div>
 
         {savedToast && (
           <div className="animate-fade-up fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-xs font-semibold text-bg shadow-elevated">
