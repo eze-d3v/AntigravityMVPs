@@ -1,4 +1,77 @@
-import type { ComboOffer, MenuItem } from '@/types/restaurant';
+import type {
+  ComboOffer,
+  MenuCategory,
+  MenuGroup,
+  MenuItem,
+} from '@/types/restaurant';
+
+/**
+ * Categorías superiores (nivel 1) que separan Platos, Bebidas, Postres,
+ * Desayunos y Meriendas por encima de los tipos y subcategorías.
+ */
+export const MENU_GROUPS: MenuGroup[] = [
+  'platos',
+  'bebidas',
+  'postres',
+  'desayunos',
+  'meriendas',
+];
+
+export const GROUP_LABELS: Record<MenuGroup, string> = {
+  platos: 'Platos',
+  bebidas: 'Bebidas',
+  postres: 'Postres',
+  desayunos: 'Desayunos',
+  meriendas: 'Meriendas',
+};
+
+export const GROUP_CATEGORIES: Record<MenuGroup, MenuCategory[]> = {
+  platos: ['entradas', 'principales', 'picadas', 'guarniciones'],
+  bebidas: ['bebidas'],
+  postres: ['postres'],
+  desayunos: ['desayunos'],
+  meriendas: ['meriendas'],
+};
+
+export function getMenuGroup(categoria: MenuCategory): MenuGroup {
+  if (categoria === 'bebidas') return 'bebidas';
+  if (categoria === 'postres') return 'postres';
+  if (categoria === 'desayunos') return 'desayunos';
+  if (categoria === 'meriendas') return 'meriendas';
+  return 'platos';
+}
+
+export const CATEGORY_LABELS: Record<MenuCategory, string> = {
+  entradas: 'Entradas',
+  principales: 'Principales',
+  picadas: 'Picadas',
+  guarniciones: 'Guarniciones',
+  bebidas: 'Bebidas',
+  postres: 'Postres',
+  desayunos: 'Desayunos',
+  meriendas: 'Meriendas',
+};
+
+export const MENU_SUBCATEGORIES: Record<MenuCategory, string[]> = {
+  entradas: ['Calientes', 'Frescas', 'Horno de barro'],
+  principales: ['Carnes y brasas', 'Pesca', 'Pastas', 'Vegetales'],
+  guarniciones: ['Papas y crocantes', 'Ensaladas'],
+  picadas: ['Tablas', 'Dips y tapeo'],
+  bebidas: ['Tragos de autor', 'Vinos', 'Sin alcohol', 'Cervezas', 'Cafetería'],
+  postres: ['Clásicos', 'Chocolate', 'Helados'],
+  desayunos: [
+    'Clásicos y combos',
+    'Tostados y huevos',
+    'Pastelería',
+    'Frutas y yogur',
+  ],
+  meriendas: [
+    'Para compartir',
+    'Tortas y laminados',
+    'Salados',
+    'Especiales de tarde',
+  ],
+};
 
 export const INITIAL_MENU: MenuItem[] = [
   // ---------- ENTRADAS ----------
@@ -8,6 +81,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Queso provolone estacionado, tomates confitados, orégano fresco y miel de chile.',
     precio: 9800,
     categoria: 'entradas',
+    subcategoria: 'Calientes',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Sin TACC', 'Para compartir'],
     imagenKey: 'provoleta',
@@ -22,6 +96,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Cortadas a cuchillo, cocción de 8 horas al Malbec y masa crocante de grasa.',
     precio: 7900,
     categoria: 'entradas',
+    subcategoria: 'Horno de barro',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Para compartir'],
     imagenKey: 'empanadas',
@@ -35,6 +110,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Albahaca fresca, aceite de oliva de primera prensada, durazno grillado y aceto.',
     precio: 12400,
     categoria: 'entradas',
+    subcategoria: 'Frescas',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Sin TACC', 'Para compartir'],
     imagenKey: 'burrata',
@@ -50,6 +126,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: '400g madurado 21 días, manteca de hierbas ahumada y sal en escamas.',
     precio: 24500,
     categoria: 'principales',
+    subcategoria: 'Carnes y brasas',
     zonas: ['salon'],
     etiquetas: ['Sin TACC'],
     imagenKey: 'ojoDeBife',
@@ -65,6 +142,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Lomo de pesca blanca sellado a la chapa con alcaparras, hinojo y oliva cítrico.',
     precio: 21800,
     categoria: 'principales',
+    subcategoria: 'Pesca',
     zonas: ['salon'],
     etiquetas: ['Sin TACC'],
     imagenKey: 'pescaDelDia',
@@ -79,6 +157,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Pasta artesanal con crema suave de salvia, nueces tostadas y parmesano.',
     precio: 17900,
     categoria: 'principales',
+    subcategoria: 'Pastas',
     zonas: ['salon', 'delivery'],
     etiquetas: [],
     imagenKey: 'sorrentinos',
@@ -93,6 +172,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Lacada con miso y cítricos sobre crema de tahini, granada y almendras.',
     precio: 15600,
     categoria: 'principales',
+    subcategoria: 'Vegetales',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Vegano', 'Sin TACC'],
     imagenKey: 'coliflorAsada',
@@ -108,6 +188,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Apanado crocante de masa madre, limón asado y alioli suave de ajo confitado.',
     precio: 18400,
     categoria: 'principales',
+    subcategoria: 'Carnes y brasas',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Para compartir'],
     imagenKey: 'milanesa',
@@ -124,6 +205,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Doblemente crocantes con sal marina y dip de alioli cítrico.',
     precio: 6200,
     categoria: 'guarniciones',
+    subcategoria: 'Papas y crocantes',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Vegano', 'Sin TACC', 'Para compartir'],
     imagenKey: 'papasRotas',
@@ -137,6 +219,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Hojas tiernas, palta grillada, pepino, semillas tostadas y vinagreta de oliva.',
     precio: 6800,
     categoria: 'guarniciones',
+    subcategoria: 'Ensaladas',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Vegano', 'Sin TACC', 'Para compartir'],
     imagenKey: 'ensaladaVerde',
@@ -152,6 +235,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Quesos de campo, jamón crudo reserva, focaccia tibia, higos y frutos secos.',
     precio: 19200,
     categoria: 'picadas',
+    subcategoria: 'Tablas',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Para compartir'],
     imagenKey: 'tablaQuesos',
@@ -166,6 +250,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Aceite de oliva ahumado, pimentón de la vera, sésamo y pan pita tibio.',
     precio: 8900,
     categoria: 'picadas',
+    subcategoria: 'Dips y tapeo',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Vegano', 'Para compartir'],
     imagenKey: 'hummusPita',
@@ -179,6 +264,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Olivas verdes y negras marinadas en cáscara de naranja con almendras crocantes.',
     precio: 5800,
     categoria: 'picadas',
+    subcategoria: 'Dips y tapeo',
     zonas: ['salon', 'barra'],
     etiquetas: ['Vegano', 'Sin TACC', 'Para compartir'],
     imagenKey: 'aceitunasAlmendras',
@@ -194,6 +280,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Gin botánico, vermut rosso infusionado en romero, bitter y piel de naranja.',
     precio: 7800,
     categoria: 'bebidas',
+    subcategoria: 'Tragos de autor',
     zonas: ['salon', 'barra'],
     etiquetas: ['Sin TACC'],
     imagenKey: 'negroni',
@@ -209,6 +296,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Valle de Uco, fruta negra madura, notas de humo suave y final sedoso.',
     precio: 6900,
     categoria: 'bebidas',
+    subcategoria: 'Vinos',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Vegano', 'Sin TACC'],
     imagenKey: 'malbec',
@@ -223,6 +311,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Limón exprimido, almíbar casero de romero, toque de jengibre y soda fría.',
     precio: 4200,
     categoria: 'bebidas',
+    subcategoria: 'Sin alcohol',
     zonas: ['salon', 'barra', 'delivery'],
     etiquetas: ['Vegano', 'Sin TACC', 'Sin alcohol'],
     imagenKey: 'limonadaRomero',
@@ -237,6 +326,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Gin artesanal seco, tónica premium, rodaja de pomelo y pimienta rosa.',
     precio: 7400,
     categoria: 'bebidas',
+    subcategoria: 'Tragos de autor',
     zonas: ['salon', 'barra'],
     etiquetas: ['Vegano', 'Sin TACC'],
     imagenKey: 'ginTonica',
@@ -253,6 +343,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Receta de la casa con dulce de leche artesanal y crema montada sin azúcar.',
     precio: 6900,
     categoria: 'postres',
+    subcategoria: 'Clásicos',
     zonas: ['salon', 'delivery'],
     etiquetas: ['Sin TACC'],
     imagenKey: 'flanCasero',
@@ -266,6 +357,7 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Centro fundido tibio acompañado de quinotos en almíbar y helado de crema.',
     precio: 8400,
     categoria: 'postres',
+    subcategoria: 'Chocolate',
     zonas: ['salon'],
     etiquetas: [],
     imagenKey: 'volcanChocolate',
@@ -280,12 +372,73 @@ export const INITIAL_MENU: MenuItem[] = [
     descripcion: 'Bocha artesanal con hilo de oliva extra virgen, sal marina y naranja confitada.',
     precio: 6400,
     categoria: 'postres',
+    subcategoria: 'Helados',
     zonas: ['salon', 'barra'],
     etiquetas: ['Sin TACC'],
     imagenKey: 'heladoOliva',
     disponible: true,
     tiempoPrepMin: 3,
     perfilSabor: 'fresco',
+  },
+
+  // ---------- DESAYUNOS ----------
+  {
+    id: 'des-toston-palta',
+    nombre: 'Tostón de Palta & Huevo Poché',
+    descripcion: 'Pan de masa madre tostado, palta pisada con limón, semillas y huevo de campo.',
+    precio: 8900,
+    categoria: 'desayunos',
+    subcategoria: 'Tostados y huevos',
+    zonas: ['salon', 'delivery'],
+    etiquetas: [],
+    imagenKey: 'tostonPalta',
+    disponible: true,
+    tiempoPrepMin: 8,
+    perfilSabor: 'fresco',
+  },
+  {
+    id: 'des-campo',
+    nombre: 'Desayuno Brasa & Oliva',
+    descripcion: 'Infusión o café doble, tostadas de campo, mermelada casera, queso crema y jugo.',
+    precio: 9600,
+    categoria: 'desayunos',
+    subcategoria: 'Clásicos y combos',
+    zonas: ['salon', 'delivery'],
+    etiquetas: [],
+    imagenKey: 'desayunoCampo',
+    disponible: true,
+    tiempoPrepMin: 7,
+    perfilSabor: 'clasico',
+  },
+
+  // ---------- MERIENDAS ----------
+  {
+    id: 'mer-para-dos',
+    nombre: 'Merienda para Compartir',
+    descripcion: '2 cafés de especialidad, 2 medialunas, budín del día, tostado y jugo exprimido.',
+    precio: 16800,
+    categoria: 'meriendas',
+    subcategoria: 'Para compartir',
+    zonas: ['salon', 'barra', 'delivery'],
+    etiquetas: ['Para compartir'],
+    imagenKey: 'meriendaCompartir',
+    disponible: true,
+    tiempoPrepMin: 8,
+    perfilSabor: 'dulce',
+  },
+  {
+    id: 'mer-croissant-cafe',
+    nombre: 'Croissant de Manteca & Flat White',
+    descripcion: 'Laminado crocante recién horneado acompañado de café de especialidad doble.',
+    precio: 6500,
+    categoria: 'meriendas',
+    subcategoria: 'Tortas y laminados',
+    zonas: ['salon', 'barra', 'delivery'],
+    etiquetas: [],
+    imagenKey: 'croissantCafe',
+    disponible: true,
+    tiempoPrepMin: 5,
+    perfilSabor: 'clasico',
   },
 ];
 

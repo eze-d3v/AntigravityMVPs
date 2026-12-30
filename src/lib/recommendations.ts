@@ -79,6 +79,26 @@ export function getCrossSellRecommendations(
     return result.slice(0, 3);
   }
 
+  // Para desayunos y meriendas: sugerir acompañamientos sin alcohol o de la misma franja
+  if (current.categoria === 'desayunos' || current.categoria === 'meriendas') {
+    for (const candidate of available) {
+      if (result.length >= 3) break;
+      if (
+        candidate.categoria === current.categoria ||
+        (candidate.categoria === 'bebidas' &&
+          candidate.etiquetas.includes('Sin alcohol'))
+      ) {
+        pushIfValid(
+          candidate,
+          candidate.categoria === 'bebidas'
+            ? 'Para acompañar'
+            : 'También va bien'
+        );
+      }
+    }
+    return result.slice(0, 3);
+  }
+
   // Para entradas, picadas, guarniciones o postres
   for (const candidate of available) {
     if (result.length >= 3) break;
@@ -137,9 +157,18 @@ export function buildDecideForMeProposal(
   const noAlcohol = input.restricciones.includes('Sin alcohol');
 
   const eligibleFood = available.filter(
-    (m) => m.categoria !== 'bebidas' && matchesRestrictions(m, foodRestrictions)
+    (m) =>
+      m.categoria !== 'bebidas' &&
+      m.categoria !== 'desayunos' &&
+      m.categoria !== 'meriendas' &&
+      matchesRestrictions(m, foodRestrictions)
   );
-  const fallbackFood = available.filter((m) => m.categoria !== 'bebidas');
+  const fallbackFood = available.filter(
+    (m) =>
+      m.categoria !== 'bebidas' &&
+      m.categoria !== 'desayunos' &&
+      m.categoria !== 'meriendas'
+  );
   const foodPool = eligibleFood.length >= 2 ? eligibleFood : fallbackFood;
 
   const eligibleDrinks = available.filter(

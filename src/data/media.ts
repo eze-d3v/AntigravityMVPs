@@ -141,4 +141,22 @@ export const MEDIA: Record<MediaKey, { url: string; alt: string }> = {
     url: 'https://images.unsplash.com/photo-1559339352-11d035aa65de?auto=format&fit=crop&w=900&q=80',
     alt: 'Experiencia de fin de semana en Brasa & Oliva',
   },
+
+  // Desayunos y meriendas
+  tostonPalta: {
+    url: 'https://images.unsplash.com/photo-1525351484163-7529414344d8?auto=format&fit=crop&w=900&q=80',
+    alt: 'Tostón de masa madre con palta y huevo poché',
+  },
+  desayunoCampo: {
+    url: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=80',
+    alt: 'Desayuno completo con café de especialidad y tostadas',
+  },
+  meriendaCompartir: {
+    url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=900&q=80',
+    alt: 'Merienda artesanal con panadería fresca para compartir',
+  },
+  croissantCafe: {
+    url: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=900&q=80',
+    alt: 'Croissant de manteca recién horneado con café',
+  },
 };

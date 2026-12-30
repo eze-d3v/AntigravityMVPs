@@ -97,6 +97,11 @@ export function ItemDetailModal({
           </p>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
+            {item.subcategoria && (
+              <span className="rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent">
+                {item.subcategoria}
+              </span>
+            )}
             {item.tiempoPrepMin && (
               <span className="inline-flex items-center gap-1 rounded-full bg-elevated px-2.5 py-1 text-xs font-medium text-muted">
                 <Clock className="h-3.5 w-3.5 text-accent" />~{item.tiempoPrepMin} min

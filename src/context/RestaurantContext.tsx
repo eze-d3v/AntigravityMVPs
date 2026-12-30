@@ -138,6 +138,7 @@ interface RestaurantContextValue {
 
   // Encargado — Menú y demora
   addMenuItem: (item: Omit<MenuItem, 'id'>) => MenuItem;
+  updateMenuItem: (itemId: string, patch: Partial<Omit<MenuItem, 'id'>>) => void;
   toggleMenuItemDisponible: (itemId: string) => void;
   updateMenuItemPrice: (itemId: string, precio: number) => void;
   deleteMenuItem: (itemId: string) => void;
@@ -260,16 +261,40 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       faqs: savedConfig.faqs?.length ? savedConfig.faqs : DEFAULT_CONFIG.faqs,
     });
     const defaultZonasById = new Map(INITIAL_MENU.map((m) => [m.id, m.zonas]));
-    const savedMenu = loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU);
-    setMenu(
-      savedMenu.map((item) => ({
-        ...item,
-        zonas:
-          Array.isArray(item.zonas) && item.zonas.length > 0
-            ? item.zonas
-            : defaultZonasById.get(item.id) ?? ['salon', 'barra', 'delivery'],
-      }))
+    const defaultSubcatById = new Map(
+      INITIAL_MENU.map((m) => [m.id, m.subcategoria])
     );
+    const savedMenu = loadFromStorage<MenuItem[]>(STORAGE_KEYS.menu, INITIAL_MENU);
+    let nextMenu: MenuItem[] = savedMenu.map((item) => ({
+      ...item,
+      subcategoria:
+        typeof item.subcategoria === 'string' && item.subcategoria.trim()
+          ? item.subcategoria.trim()
+          : defaultSubcatById.get(item.id),
+      zonas:
+        Array.isArray(item.zonas) && item.zonas.length > 0
+          ? item.zonas
+          : defaultZonasById.get(item.id) ?? ['salon', 'barra', 'delivery'],
+    }));
+
+    // Migración única: sumar ítems seed de desayunos/meriendas sin pisar cambios del usuario
+    const dmMigrated = loadFromStorage<boolean>(
+      STORAGE_KEYS.menuDmMigrated,
+      false
+    );
+    if (!dmMigrated) {
+      const existingIds = new Set(nextMenu.map((m) => m.id));
+      const newSeeds = INITIAL_MENU.filter(
+        (m) =>
+          (m.categoria === 'desayunos' || m.categoria === 'meriendas') &&
+          !existingIds.has(m.id)
+      );
+      if (newSeeds.length > 0) {
+        nextMenu = [...nextMenu, ...newSeeds];
+      }
+      saveToStorage(STORAGE_KEYS.menuDmMigrated, true);
+    }
+    setMenu(nextMenu);
     setCombos(loadFromStorage<ComboOffer[]>(STORAGE_KEYS.combos, INITIAL_COMBOS));
     setPedidos(loadFromStorage<Pedido[]>(STORAGE_KEYS.pedidos, INITIAL_PEDIDOS));
     const savedMesas = loadFromStorage<Mesa[]>(STORAGE_KEYS.mesas, INITIAL_MESAS);
@@ -766,11 +791,44 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const addMenuItem = useCallback((item: Omit<MenuItem, 'id'>): MenuItem => {
     const newItem: MenuItem = {
       ...item,
+      subcategoria: item.subcategoria?.trim() || undefined,
       id: `item-${Date.now()}`,
     };
     setMenu((prev) => [newItem, ...prev]);
     return newItem;
   }, []);
+
+  const updateMenuItem = useCallback(
+    (itemId: string, patch: Partial<Omit<MenuItem, 'id'>>) => {
+      setMenu((prev) =>
+        prev.map((m) => {
+          if (m.id !== itemId) return m;
+          const nextPrecio =
+            patch.precio !== undefined
+              ? Math.max(0, Math.round(patch.precio))
+              : m.precio;
+          return {
+            ...m,
+            ...patch,
+            nombre:
+              patch.nombre !== undefined
+                ? patch.nombre.trim() || m.nombre
+                : m.nombre,
+            descripcion:
+              patch.descripcion !== undefined
+                ? patch.descripcion.trim()
+                : m.descripcion,
+            precio: nextPrecio,
+            subcategoria:
+              patch.subcategoria !== undefined
+                ? patch.subcategoria.trim() || undefined
+                : m.subcategoria,
+          };
+        })
+      );
+    },
+    []
+  );
 
   const toggleMenuItemDisponible = useCallback((itemId: string) => {
     setMenu((prev) =>
@@ -985,6 +1043,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     resolveLlamado,
     closeMesaAccount,
     addMenuItem,
+    updateMenuItem,
     toggleMenuItemDisponible,
     updateMenuItemPrice,
     deleteMenuItem,

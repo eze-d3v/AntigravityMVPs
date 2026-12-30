@@ -3,6 +3,7 @@ import type { CartItem, CheckoutDraft } from '@/types/restaurant';
 export const STORAGE_KEYS = {
   config: 'bo_config_v1',
   menu: 'bo_menu_v1',
+  menuDmMigrated: 'bo_menu_dm_v1',
   combos: 'bo_combos_v1',
   pedidos: 'bo_pedidos_v1',
   mesas: 'bo_mesas_v1',

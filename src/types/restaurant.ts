@@ -31,7 +31,18 @@ export type MediaKey =
   | 'comboBarraTragos'
   | 'comboSunsetBarra'
   | 'comboMediodia'
-  | 'comboWeekend';
+  | 'comboWeekend'
+  | 'tostonPalta'
+  | 'desayunoCampo'
+  | 'meriendaCompartir'
+  | 'croissantCafe';
+
+export type MenuGroup =
+  | 'platos'
+  | 'bebidas'
+  | 'postres'
+  | 'desayunos'
+  | 'meriendas';
 
 export type MenuCategory =
   | 'entradas'
@@ -39,7 +50,9 @@ export type MenuCategory =
   | 'guarniciones'
   | 'picadas'
   | 'bebidas'
-  | 'postres';
+  | 'postres'
+  | 'desayunos'
+  | 'meriendas';
 
 export type DietaryTag =
   | 'Vegano'
@@ -57,6 +70,8 @@ export interface MenuItem {
   descripcion: string;
   precio: number;
   categoria: MenuCategory;
+  /** Subcategoría interna/editorial (ej: "Tragos de autor", "Carnes y brasas") */
+  subcategoria?: string;
   /** Zonas/vistas donde aparece este producto (una sola base de menú) */
   zonas: MenuZona[];
   etiquetas: DietaryTag[];
@@ -298,6 +313,7 @@ export type ThemePreference = 'auto' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
 export interface MenuFilters {
+  grupo?: MenuGroup | 'todos';
   categoria: MenuCategory | 'todas';
   etiquetas: DietaryTag[];
   ocultarAgotados: boolean;

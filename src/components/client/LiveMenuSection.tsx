@@ -3,24 +3,21 @@
 import React, { useMemo, useState } from 'react';
 import { EyeOff, Search, Sparkles, X } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
+import {
+  CATEGORY_LABELS,
+  getMenuGroup,
+  GROUP_CATEGORIES,
+  GROUP_LABELS,
+} from '@/data/menu';
 import { formatPrice } from '@/lib/format';
 import { SafeImage } from '@/components/ui/SafeImage';
 import type {
   DietaryTag,
   MenuCategory,
+  MenuGroup,
   MenuItem,
   MenuZona,
 } from '@/types/restaurant';
-
-const CATEGORY_LABELS: Record<MenuCategory | 'todas', string> = {
-  todas: 'Todo',
-  entradas: 'Entradas',
-  principales: 'Principales',
-  guarniciones: 'Guarniciones',
-  picadas: 'Picadas',
-  bebidas: 'Bebidas',
-  postres: 'Postres',
-};
 
 const ALL_TAGS: DietaryTag[] = [
   'Vegano',
@@ -41,7 +38,7 @@ const TAG_STYLE: Record<DietaryTag, string> = {
 interface LiveMenuSectionProps {
   /** Filtra el menú unificado según la vista actual (salon | barra | delivery) */
   zoneFilter?: MenuZona;
-  /** En Barra ordena Bebidas y Picadas arriba de todo */
+  /** En Barra ordena Bebidas primero */
   prioritizeBarra?: boolean;
   heading?: string;
   onSelectItem: (item: MenuItem) => void;
@@ -55,6 +52,7 @@ export function LiveMenuSection({
 }: LiveMenuSectionProps) {
   const { menu, menuFilters, setMenuFilters } = useRestaurant();
   const [search, setSearch] = useState('');
+  const [activeSubcategory, setActiveSubcategory] = useState<string>('todas');
 
   // Menú base filtrado por zona (un solo catálogo, distintas vistas)
   const zoneMenu = useMemo(() => {
@@ -64,37 +62,49 @@ export function LiveMenuSection({
     );
   }, [menu, zoneFilter]);
 
-  // Orden de categorías + oculta categorías vacías en esa zona
-  const categories: (MenuCategory | 'todas')[] = useMemo(() => {
-    const order: MenuCategory[] = prioritizeBarra
-      ? [
-          'bebidas',
-          'picadas',
-          'entradas',
-          'guarniciones',
-          'postres',
-          'principales',
-        ]
-      : [
-          'entradas',
-          'principales',
-          'picadas',
-          'guarniciones',
-          'bebidas',
-          'postres',
-        ];
-    const nonEmpty = order.filter((cat) =>
-      zoneMenu.some((item) => item.categoria === cat)
+  // Nivel 1: Macro-categorías con ítems disponibles en esta zona
+  const groups: (MenuGroup | 'todos')[] = useMemo(() => {
+    const order: MenuGroup[] = prioritizeBarra
+      ? ['bebidas', 'platos', 'meriendas', 'postres', 'desayunos']
+      : ['platos', 'bebidas', 'postres', 'desayunos', 'meriendas'];
+    const nonEmpty = order.filter((grp) =>
+      zoneMenu.some((item) => getMenuGroup(item.categoria) === grp)
     );
-    return ['todas', ...nonEmpty];
+    return ['todos', ...nonEmpty];
   }, [prioritizeBarra, zoneMenu]);
 
-  // Si la categoría guardada no existe en esta zona, mostrar "todas"
-  const activeCategory: MenuCategory | 'todas' = categories.includes(
-    menuFilters.categoria
-  )
-    ? menuFilters.categoria
-    : 'todas';
+  const activeGroup: MenuGroup | 'todos' =
+    menuFilters.grupo && groups.includes(menuFilters.grupo)
+      ? menuFilters.grupo
+      : 'todos';
+
+  // Nivel 2 para "Platos": tipos (entradas, principales, picadas, guarniciones)
+  const dishCategories: (MenuCategory | 'todas')[] = useMemo(() => {
+    if (activeGroup !== 'platos') return [];
+    const nonEmpty = GROUP_CATEGORIES.platos.filter((cat) =>
+      zoneMenu.some((item) => item.categoria === cat)
+    );
+    return nonEmpty.length > 1 ? ['todas', ...nonEmpty] : nonEmpty;
+  }, [activeGroup, zoneMenu]);
+
+  const activeCategory: MenuCategory | 'todas' =
+    activeGroup === 'platos' && dishCategories.includes(menuFilters.categoria)
+      ? menuFilters.categoria
+      : 'todas';
+
+  // Nivel 2 para Bebidas / Postres / Desayunos / Meriendas: subcategorías
+  const directSubcategories = useMemo(() => {
+    if (activeGroup === 'todos' || activeGroup === 'platos') return [];
+    const cat = GROUP_CATEGORIES[activeGroup][0];
+    const subs = Array.from(
+      new Set(
+        zoneMenu
+          .filter((m) => m.categoria === cat && m.subcategoria?.trim())
+          .map((m) => m.subcategoria!.trim())
+      )
+    );
+    return subs.length > 1 ? subs : [];
+  }, [activeGroup, zoneMenu]);
 
   const toggleTag = (tag: DietaryTag) => {
     setMenuFilters((prev) => ({
@@ -105,11 +115,33 @@ export function LiveMenuSection({
     }));
   };
 
+  const handleSelectGroup = (grp: MenuGroup | 'todos') => {
+    setActiveSubcategory('todas');
+    setMenuFilters((prev) => ({
+      ...prev,
+      grupo: grp,
+      categoria: 'todas',
+    }));
+  };
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return zoneMenu.filter((item) => {
       if (menuFilters.ocultarAgotados && !item.disponible) return false;
-      if (activeCategory !== 'todas' && item.categoria !== activeCategory) {
+      const grp = getMenuGroup(item.categoria);
+      if (activeGroup !== 'todos' && grp !== activeGroup) return false;
+      if (
+        activeGroup === 'platos' &&
+        activeCategory !== 'todas' &&
+        item.categoria !== activeCategory
+      ) {
+        return false;
+      }
+      if (
+        directSubcategories.length > 0 &&
+        activeSubcategory !== 'todas' &&
+        item.subcategoria?.trim() !== activeSubcategory
+      ) {
         return false;
       }
       if (
@@ -119,31 +151,39 @@ export function LiveMenuSection({
         return false;
       }
       if (q) {
-        const hay = `${item.nombre} ${item.descripcion} ${item.etiquetas.join(' ')} ${item.categoria}`.toLowerCase();
+        const hay = `${item.nombre} ${item.descripcion} ${item.subcategoria ?? ''} ${item.etiquetas.join(' ')} ${item.categoria} ${GROUP_LABELS[grp]}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [zoneMenu, menuFilters.ocultarAgotados, menuFilters.etiquetas, activeCategory, search]);
+  }, [
+    zoneMenu,
+    menuFilters.ocultarAgotados,
+    menuFilters.etiquetas,
+    activeGroup,
+    activeCategory,
+    directSubcategories.length,
+    activeSubcategory,
+    search,
+  ]);
 
+  // Secciones agrupadas por Macro-Categoría
   const groupedSections = useMemo(() => {
-    const catOrder = categories.filter((c): c is MenuCategory => c !== 'todas');
-    if (activeCategory !== 'todas') {
-      return [{ categoria: activeCategory, items: filteredItems }].filter(
-        (g) => g.items.length > 0
-      );
-    }
-    return catOrder
-      .map((cat) => ({
-        categoria: cat,
-        items: filteredItems.filter((item) => item.categoria === cat),
+    const grpOrder = groups.filter((g): g is MenuGroup => g !== 'todos');
+    const renderGroups = activeGroup === 'todos' ? grpOrder : [activeGroup];
+    return renderGroups
+      .map((grp) => ({
+        grupo: grp,
+        items: filteredItems.filter((item) => getMenuGroup(item.categoria) === grp),
       }))
       .filter((g) => g.items.length > 0);
-  }, [categories, filteredItems, activeCategory]);
+  }, [groups, activeGroup, filteredItems]);
 
   const clearFilters = () => {
     setSearch('');
+    setActiveSubcategory('todas');
     setMenuFilters({
+      grupo: 'todos',
       categoria: 'todas',
       etiquetas: [],
       ocultarAgotados: false,
@@ -155,11 +195,10 @@ export function LiveMenuSection({
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="font-serif text-2xl font-semibold tracking-tight sm:text-3xl">
-            {heading ??
-              (prioritizeBarra ? 'Bebidas y picadas' : 'La carta')}
+            {heading ?? (prioritizeBarra ? 'Bebidas y picadas' : 'La carta')}
           </h2>
           <p className="text-xs text-muted">
-            Tocá cualquier plato para ver detalle, maridaje y sumar al pedido.
+            Tocá cualquier ítem para ver detalle, maridaje y sumar al pedido.
           </p>
         </div>
 
@@ -189,7 +228,7 @@ export function LiveMenuSection({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar plato, ingrediente o trago..."
+          placeholder="Buscar plato, trago, postre o desayuno..."
           className="h-12 w-full rounded-2xl border border-border bg-surface pl-11 pr-10 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none"
         />
         {search && (
@@ -204,28 +243,82 @@ export function LiveMenuSection({
         )}
       </div>
 
-      {/* Categorías */}
+      {/* Nivel 1: Macro-categorías (Platos / Bebidas / Postres / Desayunos / Meriendas) */}
       <div className="no-scrollbar -mx-4 mb-2.5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
-        {categories.map((cat) => {
-          const active = activeCategory === cat;
+        {groups.map((grp) => {
+          const active = activeGroup === grp;
           return (
             <button
-              key={cat}
+              key={grp}
               type="button"
-              onClick={() =>
-                setMenuFilters((prev) => ({ ...prev, categoria: cat }))
-              }
-              className={`h-11 shrink-0 rounded-full px-4 text-sm font-semibold transition ${
+              onClick={() => handleSelectGroup(grp)}
+              className={`h-11 shrink-0 rounded-2xl px-4 text-sm font-semibold transition ${
                 active
                   ? 'bg-ink text-bg shadow-sm'
                   : 'border border-border bg-surface text-ink hover:bg-elevated'
               }`}
             >
-              {CATEGORY_LABELS[cat]}
+              {grp === 'todos' ? 'Todo' : GROUP_LABELS[grp]}
             </button>
           );
         })}
       </div>
+
+      {/* Nivel 2 (Platos): Tipos de plato */}
+      {dishCategories.length > 0 && (
+        <div className="no-scrollbar -mx-4 mb-2.5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+          {dishCategories.map((cat) => {
+            const active = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() =>
+                  setMenuFilters((prev) => ({ ...prev, categoria: cat }))
+                }
+                className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-semibold transition ${
+                  active
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-border bg-surface text-ink hover:bg-elevated'
+                }`}
+              >
+                {cat === 'todas' ? 'Todos los platos' : CATEGORY_LABELS[cat]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Nivel 2 (Bebidas / Postres / Desayunos / Meriendas): Tipos */}
+      {directSubcategories.length > 0 && (
+        <div className="no-scrollbar -mx-4 mb-2.5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+          <button
+            type="button"
+            onClick={() => setActiveSubcategory('todas')}
+            className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-semibold transition ${
+              activeSubcategory === 'todas'
+                ? 'border-accent bg-accent text-white'
+                : 'border-border bg-surface text-ink hover:bg-elevated'
+            }`}
+          >
+            Todos
+          </button>
+          {directSubcategories.map((sub) => (
+            <button
+              key={sub}
+              type="button"
+              onClick={() => setActiveSubcategory(sub)}
+              className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-semibold transition ${
+                activeSubcategory === sub
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-border bg-surface text-ink hover:bg-elevated'
+              }`}
+            >
+              {sub}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Etiquetas / restricciones */}
       <div className="no-scrollbar -mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
@@ -266,9 +359,9 @@ export function LiveMenuSection({
       ) : (
         <div className="space-y-8">
           {groupedSections.map((group) => (
-            <div key={group.categoria}>
+            <div key={group.grupo}>
               <h3 className="mb-3 font-serif text-xl font-semibold text-ink">
-                {CATEGORY_LABELS[group.categoria]}
+                {GROUP_LABELS[group.grupo]}
               </h3>
               <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
                 {group.items.map((item) => (
