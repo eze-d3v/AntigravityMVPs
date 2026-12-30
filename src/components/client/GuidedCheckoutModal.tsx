@@ -1,39 +1,48 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   Check,
+  Clock,
   Copy,
   Landmark,
   MessageCircle,
-  Minus,
-  Plus,
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
 import { useRestaurant } from '@/context/RestaurantContext';
+import {
+  getAvailableDates,
+  sanitizeNameInput,
+  sanitizePhoneInput,
+  validateCustomerName,
+  validateCustomerPhone,
+  validateDeliveryAddress,
+} from '@/lib/checkout';
 import { copyToClipboard, formatPrice } from '@/lib/format';
 import { buildWhatsAppUrl, formatPedidoWhatsApp } from '@/lib/whatsapp';
 import { ModalShell } from '@/components/ui/ModalShell';
-import { SafeImage } from '@/components/ui/SafeImage';
+import { CartItemRow } from './CartItemRow';
 import type { MetodoPago } from '@/types/restaurant';
 
-export type OrderMode = 'retiro' | 'delivery';
+export type ExternalOrderMode = 'pickup' | 'delivery';
 
 interface GuidedCheckoutModalProps {
   open: boolean;
   onClose: () => void;
-  mode: OrderMode;
-  onModeChange: (mode: OrderMode) => void;
+  mode: ExternalOrderMode;
+  onModeChange: (mode: ExternalOrderMode) => void;
 }
 
 /**
  * Cierre guiado en 3 pasos cortos para /pedir:
- * 1) Horario exacto y dirección
- * 2) Cotización automática + transferencia copiable
- * 3) Botón grande para mandar el resumen armado a WhatsApp
+ * 1) Datos validados, fecha/franja horaria (con cruce de medianoche) y carrito con qty=0
+ * 2) Cotización transparente + transferencia copiable
+ * 3) Resumen y envío por WhatsApp con bloqueo anti doble envío
  */
 export function GuidedCheckoutModal({
   open,
@@ -44,32 +53,109 @@ export function GuidedCheckoutModal({
   const {
     config,
     cart,
+    activeCartItems,
     cartSubtotal,
+    pendingRemovalCount,
+    isSubmitting,
+    checkoutDraft,
+    getItemStockCap,
     updateCartQty,
+    confirmRemoveCartItem,
+    restoreCartItem,
+    discardPendingRemovalItems,
     clearCart,
+    updateCheckoutDraft,
+    getAvailableSlotsForDate,
     submitPedido,
   } = useRestaurant();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [clienteNombre, setClienteNombre] = useState('');
-  const [horaExacta, setHoraExacta] = useState('21:30');
-  const [direccion, setDireccion] = useState('');
-  const [notas, setNotas] = useState('');
-  const [metodoPago, setMetodoPago] = useState<MetodoPago>('transferencia');
-  const [transferenciaConfirmada, setTransferenciaConfirmada] = useState(false);
+  const [nameWarning, setNameWarning] = useState<string | null>(null);
+  const [phoneWarning, setPhoneWarning] = useState<string | null>(null);
+  const [attemptedStep1, setAttemptedStep1] = useState(false);
+  const [confirmPendingRemoval, setConfirmPendingRemoval] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const nameRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (open) setStep(1);
+    if (open) {
+      setStep(1);
+      setConfirmPendingRemoval(false);
+    }
   }, [open]);
 
+  useEffect(() => {
+    if (pendingRemovalCount === 0) setConfirmPendingRemoval(false);
+  }, [pendingRemovalCount]);
+
+  // Sincronizar modo recibido desde /pedir con borrador persistido
+  useEffect(() => {
+    if (checkoutDraft.orderMode !== mode) {
+      updateCheckoutDraft({ orderMode: mode });
+    }
+  }, [mode, checkoutDraft.orderMode, updateCheckoutDraft]);
+
+  const dateOptions = useMemo(() => getAvailableDates(config), [config]);
+  const selectedDate = dateOptions.some(
+    (d) => d.iso === checkoutDraft.scheduledDate
+  )
+    ? checkoutDraft.scheduledDate
+    : dateOptions[0]?.iso ?? '';
+
+  const slotsInfo = useMemo(
+    () => getAvailableSlotsForDate(selectedDate, mode),
+    [getAvailableSlotsForDate, selectedDate, mode]
+  );
+
+  // Asegurar que siempre haya una franja válida seleccionada si existen
+  useEffect(() => {
+    if (
+      slotsInfo.slots.length > 0 &&
+      !slotsInfo.slots.some((s) => s.value === checkoutDraft.scheduledSlot)
+    ) {
+      updateCheckoutDraft({ scheduledSlot: slotsInfo.slots[0].value });
+    } else if (slotsInfo.slots.length === 0 && checkoutDraft.scheduledSlot) {
+      updateCheckoutDraft({ scheduledSlot: '' });
+    }
+  }, [slotsInfo.slots, checkoutDraft.scheduledSlot, updateCheckoutDraft]);
+
+  const nameValidation = useMemo(
+    () => validateCustomerName(checkoutDraft.clienteNombre),
+    [checkoutDraft.clienteNombre]
+  );
+  const phoneValidation = useMemo(
+    () => validateCustomerPhone(checkoutDraft.clienteTelefono),
+    [checkoutDraft.clienteTelefono]
+  );
+  const addressValidation = useMemo(
+    () => validateDeliveryAddress(checkoutDraft.direccionEnvio),
+    [checkoutDraft.direccionEnvio]
+  );
+  const slotValid = Boolean(checkoutDraft.scheduledSlot);
+
+  const step1Valid =
+    nameValidation.valid &&
+    phoneValidation.valid &&
+    (mode !== 'delivery' || addressValidation.valid) &&
+    slotValid &&
+    cartSubtotal > 0;
+
   const costoEnvio = useMemo(() => {
-    if (mode !== 'delivery') return 0;
+    if (mode !== 'delivery' || cartSubtotal <= 0) return 0;
     if (cartSubtotal >= config.delivery.envioGratisDesde) return 0;
     return config.delivery.costoEnvio;
   }, [mode, cartSubtotal, config.delivery]);
 
-  const total = cartSubtotal + costoEnvio;
+  const recargoEnvio = useMemo(() => {
+    if (mode !== 'delivery' || cartSubtotal <= 0) return 0;
+    return Math.max(0, config.delivery.recargoEnvio ?? 0);
+  }, [mode, cartSubtotal, config.delivery.recargoEnvio]);
+
+  const total = cartSubtotal + costoEnvio + recargoEnvio;
   const freeShippingDiff = Math.max(
     0,
     config.delivery.envioGratisDesde - cartSubtotal
@@ -79,12 +165,16 @@ export function GuidedCheckoutModal({
     () =>
       formatPedidoWhatsApp(
         {
-          tipoEntrega: mode,
-          horaExacta: mode === 'retiro' ? horaExacta : undefined,
-          clienteNombre,
-          direccionEnvio: mode === 'delivery' ? direccion : undefined,
-          notas,
-          items: cart.map((c) => ({
+          tipoEntrega: mode === 'delivery' ? 'delivery' : 'retiro',
+          orderMode: mode,
+          scheduledDate: selectedDate,
+          scheduledSlot: checkoutDraft.scheduledSlot,
+          clienteNombre: checkoutDraft.clienteNombre,
+          clienteTelefono: checkoutDraft.clienteTelefono,
+          direccionEnvio:
+            mode === 'delivery' ? checkoutDraft.direccionEnvio : undefined,
+          notas: checkoutDraft.notas,
+          items: activeCartItems.map((c) => ({
             itemId: c.itemId,
             nombre: c.nombre,
             cantidad: c.cantidad,
@@ -93,24 +183,22 @@ export function GuidedCheckoutModal({
           })),
           subtotal: cartSubtotal,
           costoEnvio,
+          recargoEnvio,
           total,
-          metodoPago,
-          transferenciaConfirmada,
+          metodoPago: checkoutDraft.metodoPago,
+          transferenciaConfirmada: checkoutDraft.transferenciaConfirmada,
         },
         config
       ),
     [
       mode,
-      horaExacta,
-      clienteNombre,
-      direccion,
-      notas,
-      cart,
+      selectedDate,
+      checkoutDraft,
+      activeCartItems,
       cartSubtotal,
       costoEnvio,
+      recargoEnvio,
       total,
-      metodoPago,
-      transferenciaConfirmada,
       config,
     ]
   );
@@ -123,18 +211,74 @@ export function GuidedCheckoutModal({
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const handleRegisterOrder = () => {
-    if (cart.length === 0) return;
-    submitPedido({
-      tipoEntrega: mode,
-      horaExacta: mode === 'retiro' ? horaExacta : undefined,
-      clienteNombre,
-      direccionEnvio: mode === 'delivery' ? direccion : undefined,
-      notas,
-      metodoPago,
-      transferenciaConfirmada,
+  const focusFirstInvalid = () => {
+    window.setTimeout(() => {
+      if (!nameValidation.valid) {
+        nameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        nameRef.current?.focus();
+        return;
+      }
+      if (!phoneValidation.valid) {
+        phoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        phoneRef.current?.focus();
+        return;
+      }
+      if (mode === 'delivery' && !addressValidation.valid) {
+        addressRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+        addressRef.current?.focus();
+        return;
+      }
+      if (!slotValid) {
+        slotRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+  };
+
+  const handleGoToStep2 = () => {
+    setAttemptedStep1(true);
+    if (!step1Valid) {
+      focusFirstInvalid();
+      return;
+    }
+    setStep(2);
+  };
+
+  const handleRegisterAndSend = () => {
+    setAttemptedStep1(true);
+    if (!step1Valid || total <= 0 || isSubmitting) {
+      if (!step1Valid) {
+        setStep(1);
+        focusFirstInvalid();
+      }
+      return;
+    }
+    if (pendingRemovalCount > 0 && !confirmPendingRemoval) {
+      setConfirmPendingRemoval(true);
+      return;
+    }
+
+    const order = submitPedido({
+      tipoEntrega: mode === 'delivery' ? 'delivery' : 'retiro',
+      orderMode: mode,
+      scheduledDate: selectedDate,
+      scheduledSlot: checkoutDraft.scheduledSlot,
+      clienteNombre: checkoutDraft.clienteNombre,
+      clienteTelefono: checkoutDraft.clienteTelefono,
+      direccionEnvio:
+        mode === 'delivery' ? checkoutDraft.direccionEnvio : undefined,
+      notas: checkoutDraft.notas,
+      metodoPago: checkoutDraft.metodoPago,
+      transferenciaConfirmada: checkoutDraft.transferenciaConfirmada,
       costoEnvio,
+      recargoEnvio,
     });
+    if (!order) return;
+
+    setConfirmPendingRemoval(false);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const stepLabels = [
@@ -172,7 +316,17 @@ export function GuidedCheckoutModal({
                 <button
                   key={s.n}
                   type="button"
-                  onClick={() => setStep(s.n as 1 | 2 | 3)}
+                  onClick={() => {
+                    if (s.n === 1) {
+                      setStep(1);
+                    } else if (!step1Valid) {
+                      setAttemptedStep1(true);
+                      setStep(1);
+                      focusFirstInvalid();
+                    } else {
+                      setStep(s.n as 1 | 2 | 3);
+                    }
+                  }}
                   className="flex flex-col items-center gap-1"
                 >
                   <span
@@ -191,15 +345,15 @@ export function GuidedCheckoutModal({
               ))}
             </div>
 
-            {/* PASO 1: Horario exacto y dirección */}
+            {/* PASO 1: Datos, fecha/franja horaria y dirección */}
             {step === 1 && (
               <div className="animate-fade-up space-y-4">
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => onModeChange('retiro')}
+                    onClick={() => onModeChange('pickup')}
                     className={`h-11 rounded-2xl border text-xs font-semibold transition ${
-                      mode === 'retiro'
+                      mode === 'pickup'
                         ? 'border-ink bg-ink text-bg'
                         : 'border-border bg-elevated text-ink'
                     }`}
@@ -219,55 +373,184 @@ export function GuidedCheckoutModal({
                   </button>
                 </div>
 
+                {/* Nombre & Teléfono */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-semibold text-muted">
-                    Tu nombre
+                    Tu nombre *
                     <input
+                      ref={nameRef}
                       type="text"
-                      value={clienteNombre}
-                      onChange={(e) => setClienteNombre(e.target.value)}
-                      placeholder="Ej: Martín"
-                      className="mt-1 h-12 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm font-normal text-ink focus:border-accent focus:outline-none"
+                      value={checkoutDraft.clienteNombre}
+                      onChange={(e) => {
+                        const { value, blockedInvalid } = sanitizeNameInput(
+                          e.target.value
+                        );
+                        setNameWarning(
+                          blockedInvalid
+                            ? 'Solo letras, tildes, ñ, espacios, apóstrofes o guiones.'
+                            : null
+                        );
+                        updateCheckoutDraft({ clienteNombre: value });
+                      }}
+                      placeholder="Ej: Martín Gómez"
+                      className={`mt-1 h-12 w-full rounded-2xl border bg-bg px-3.5 text-sm font-normal text-ink focus:outline-none ${
+                        (attemptedStep1 && !nameValidation.valid) || nameWarning
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-border focus:border-accent'
+                      }`}
                     />
+                    {(nameWarning || (attemptedStep1 && !nameValidation.valid)) && (
+                      <span className="mt-1 block text-[11px] font-medium text-red-600 dark:text-red-400">
+                        {nameWarning ?? nameValidation.error}
+                      </span>
+                    )}
                   </label>
 
-                  {mode === 'delivery' ? (
-                    <label className="text-xs font-semibold text-muted">
-                      Dirección y piso/depto
-                      <input
-                        type="text"
-                        value={direccion}
-                        onChange={(e) => setDireccion(e.target.value)}
-                        placeholder="Ej: Gorriti 4500, 3B"
-                        className="mt-1 h-12 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm font-normal text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
+                  <label className="text-xs font-semibold text-muted">
+                    Teléfono / WhatsApp *
+                    <input
+                      ref={phoneRef}
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={15}
+                      value={checkoutDraft.clienteTelefono}
+                      onChange={(e) => {
+                        const { value, blockedInvalid } = sanitizePhoneInput(
+                          e.target.value
+                        );
+                        setPhoneWarning(
+                          blockedInvalid ? 'Ingresá solo números (0-9).' : null
+                        );
+                        updateCheckoutDraft({ clienteTelefono: value });
+                      }}
+                      placeholder="Ej: 1155550199"
+                      className={`mt-1 h-12 w-full rounded-2xl border bg-bg px-3.5 text-sm font-normal text-ink focus:outline-none ${
+                        (attemptedStep1 && !phoneValidation.valid) || phoneWarning
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-border focus:border-accent'
+                      }`}
+                    />
+                    {(phoneWarning ||
+                      (attemptedStep1 && !phoneValidation.valid)) && (
+                      <span className="mt-1 block text-[11px] font-medium text-red-600 dark:text-red-400">
+                        {phoneWarning ?? phoneValidation.error}
+                      </span>
+                    )}
+                  </label>
+                </div>
+
+                {/* Dirección solo para delivery */}
+                {mode === 'delivery' && (
+                  <label className="block text-xs font-semibold text-muted">
+                    Dirección y piso/depto *
+                    <input
+                      ref={addressRef}
+                      type="text"
+                      value={checkoutDraft.direccionEnvio}
+                      onChange={(e) =>
+                        updateCheckoutDraft({ direccionEnvio: e.target.value })
+                      }
+                      placeholder="Ej: Gorriti 4500, 3B"
+                      className={`mt-1 h-12 w-full rounded-2xl border bg-bg px-3.5 text-sm font-normal text-ink focus:outline-none ${
+                        attemptedStep1 && !addressValidation.valid
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-border focus:border-accent'
+                      }`}
+                    />
+                    {attemptedStep1 && !addressValidation.valid && (
+                      <span className="mt-1 block text-[11px] font-medium text-red-600 dark:text-red-400">
+                        {addressValidation.error}
+                      </span>
+                    )}
+                  </label>
+                )}
+
+                {/* Fecha y franjas horarias */}
+                <div ref={slotRef} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted">
+                      <CalendarDays className="h-3.5 w-3.5 text-accent" />
+                      Fecha y horario *
+                    </span>
+                    <span className="text-[10px] text-muted">
+                      Demora est. {slotsInfo.prepMarginMin} min
+                    </span>
+                  </div>
+
+                  <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                    {dateOptions.map((d) => (
+                      <button
+                        key={d.iso}
+                        type="button"
+                        onClick={() =>
+                          updateCheckoutDraft({ scheduledDate: d.iso })
+                        }
+                        className={`h-9 shrink-0 rounded-xl border px-3 text-xs font-semibold transition ${
+                          selectedDate === d.iso
+                            ? 'border-ink bg-ink text-bg'
+                            : d.isOpenDay
+                            ? 'border-border bg-elevated text-ink'
+                            : 'border-border bg-bg text-muted opacity-70'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {slotsInfo.slots.length === 0 ? (
+                    <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                      {!slotsInfo.isOpenDay
+                        ? 'El local está cerrado ese día. Elegí otra fecha.'
+                        : 'Ya no quedan franjas disponibles para hoy. Elegí otro día.'}
+                    </p>
                   ) : (
-                    <label className="text-xs font-semibold text-muted">
-                      Horario exacto de retiro
-                      <input
-                        type="time"
-                        value={horaExacta}
-                        onChange={(e) => setHoraExacta(e.target.value)}
-                        className="mt-1 h-12 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm font-normal text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
+                    <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+                      {slotsInfo.slots.map((slot) => (
+                        <button
+                          key={slot.value}
+                          type="button"
+                          onClick={() =>
+                            updateCheckoutDraft({ scheduledSlot: slot.value })
+                          }
+                          className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border px-3 text-xs font-semibold transition ${
+                            checkoutDraft.scheduledSlot === slot.value
+                              ? 'border-accent bg-accent text-white'
+                              : 'border-border bg-surface text-ink hover:bg-elevated'
+                          }`}
+                        >
+                          <Clock className="h-3 w-3 opacity-70" />
+                          {slot.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {attemptedStep1 && !slotValid && (
+                    <span className="block text-[11px] font-medium text-red-600 dark:text-red-400">
+                      Elegí una fecha y franja horaria disponible.
+                    </span>
                   )}
                 </div>
 
                 <input
                   type="text"
-                  value={notas}
-                  onChange={(e) => setNotas(e.target.value)}
+                  value={checkoutDraft.notas}
+                  onChange={(e) =>
+                    updateCheckoutDraft({ notas: e.target.value })
+                  }
                   placeholder="Nota opcional (cubiertos, timbre, alergia...)"
                   className="h-11 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none"
                 />
 
-                {/* Resumen editable de ítems */}
+                {/* Carrito con soporte qty=0 */}
                 <div className="space-y-2 border-t border-border pt-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted">
-                      Tu pedido ({cart.reduce((a, b) => a + b.cantidad, 0)})
+                      Tu pedido ({activeCartItems.reduce((a, b) => a + b.cantidad, 0)}
+                      {pendingRemovalCount > 0
+                        ? ` · ${pendingRemovalCount} en 0`
+                        : ''}
+                      )
                     </span>
                     <button
                       type="button"
@@ -279,61 +562,33 @@ export function GuidedCheckoutModal({
                     </button>
                   </div>
                   {cart.map((item) => (
-                    <div
+                    <CartItemRow
                       key={item.itemId}
-                      className="flex items-center gap-3 rounded-2xl border border-border bg-bg p-2.5"
-                    >
-                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl">
-                        <SafeImage
-                          mediaKey={item.imagenKey}
-                          className="h-full w-full"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-ink">
-                          {item.nombre}
-                        </p>
-                        <p className="text-xs font-bold text-accent">
-                          {formatPrice(item.precioUnitario * item.cantidad)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.itemId, -1)}
-                          aria-label="Restar"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-ink"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="w-5 text-center text-xs font-bold">
-                          {item.cantidad}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.itemId, 1)}
-                          aria-label="Sumar"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-ink"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
+                      item={item}
+                      stockCap={getItemStockCap(item.itemId)}
+                      compact
+                      onUpdateQty={updateCartQty}
+                      onConfirmRemove={confirmRemoveCartItem}
+                      onRestore={restoreCartItem}
+                    />
                   ))}
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
-                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-base font-semibold text-white shadow-sm hover:bg-accent-hover"
+                  disabled={cartSubtotal <= 0}
+                  onClick={handleGoToStep2}
+                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-accent text-base font-semibold text-white shadow-sm transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Continuar a cotización
-                  <ArrowRight className="h-5 w-5" />
+                  {cartSubtotal <= 0
+                    ? 'Sumá al menos un ítem'
+                    : 'Continuar a cotización'}
+                  {cartSubtotal > 0 && <ArrowRight className="h-5 w-5" />}
                 </button>
               </div>
             )}
 
-            {/* PASO 2: Cotización automática + transferencia copiable */}
+            {/* PASO 2: Cotización transparente + transferencia copiable */}
             {step === 2 && (
               <div className="animate-fade-up space-y-4">
                 <div className="rounded-2xl bg-elevated p-4 text-sm">
@@ -353,6 +608,12 @@ export function GuidedCheckoutModal({
                       >
                         {costoEnvio === 0 ? 'GRATIS' : formatPrice(costoEnvio)}
                       </span>
+                    </div>
+                  )}
+                  {recargoEnvio > 0 && (
+                    <div className="mt-1 flex justify-between text-muted">
+                      <span>Recargo</span>
+                      <span>{formatPrice(recargoEnvio)}</span>
                     </div>
                   )}
                   <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2.5">
@@ -384,9 +645,13 @@ export function GuidedCheckoutModal({
                       <button
                         key={mp.id}
                         type="button"
-                        onClick={() => setMetodoPago(mp.id)}
+                        onClick={() =>
+                          updateCheckoutDraft({
+                            metodoPago: mp.id as MetodoPago,
+                          })
+                        }
                         className={`h-11 rounded-2xl border text-xs font-semibold transition ${
-                          metodoPago === mp.id
+                          checkoutDraft.metodoPago === mp.id
                             ? 'border-ink bg-ink text-bg'
                             : 'border-border bg-elevated text-ink'
                         }`}
@@ -397,7 +662,8 @@ export function GuidedCheckoutModal({
                   </div>
                 </div>
 
-                {metodoPago === 'transferencia' && (
+                {/* Datos de transferencia siempre visibles cuando elige transferencia */}
+                {checkoutDraft.metodoPago === 'transferencia' && (
                   <div className="space-y-2.5 rounded-2xl border border-olive/30 bg-olive-soft p-4">
                     <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-olive">
                       <Landmark className="h-4 w-4" />
@@ -452,9 +718,11 @@ export function GuidedCheckoutModal({
                     <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs text-ink">
                       <input
                         type="checkbox"
-                        checked={transferenciaConfirmada}
+                        checked={checkoutDraft.transferenciaConfirmada}
                         onChange={(e) =>
-                          setTransferenciaConfirmada(e.target.checked)
+                          updateCheckoutDraft({
+                            transferenciaConfirmada: e.target.checked,
+                          })
                         }
                         className="mt-0.5 h-4 w-4 accent-[#3f5a45]"
                       />
@@ -486,9 +754,41 @@ export function GuidedCheckoutModal({
               </div>
             )}
 
-            {/* PASO 3: Resumen y WhatsApp */}
+            {/* PASO 3: Confirmación de pendientes + Resumen + WhatsApp */}
             {step === 3 && (
               <div className="animate-fade-up space-y-4">
+                {pendingRemovalCount > 0 && (
+                  <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                    <p className="flex items-start gap-2 font-semibold text-amber-800 dark:text-amber-300">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>
+                        {confirmPendingRemoval
+                          ? `Al tocar enviar se excluirán ${pendingRemovalCount} ítem(s) en 0.`
+                          : `Tenés ${pendingRemovalCount} ítem(s) en 0 pendientes de confirmación. No se incluyen en el total.`}
+                      </span>
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          discardPendingRemovalItems();
+                          setConfirmPendingRemoval(false);
+                        }}
+                        className="h-8 rounded-xl bg-surface px-3 font-semibold text-ink shadow-sm"
+                      >
+                        Quitar ítems en 0
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep(1)}
+                        className="h-8 rounded-xl border border-border bg-bg px-3 font-semibold text-ink"
+                      >
+                        Revisar carrito
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="rounded-2xl border border-border bg-elevated/70 p-4">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
@@ -515,16 +815,19 @@ export function GuidedCheckoutModal({
                   </pre>
                 </div>
 
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={handleRegisterOrder}
-                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95"
+                <button
+                  type="button"
+                  disabled={total <= 0 || isSubmitting}
+                  onClick={handleRegisterAndSend}
+                  className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-bold text-stone-950 shadow-sm transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <MessageCircle className="h-5 w-5" />
-                  Enviar pedido por WhatsApp
-                </a>
+                  {isSubmitting
+                    ? 'Registrando pedido...'
+                    : pendingRemovalCount > 0 && confirmPendingRemoval
+                    ? 'Confirmar y enviar por WhatsApp'
+                    : 'Enviar pedido por WhatsApp'}
+                </button>
 
                 <button
                   type="button"

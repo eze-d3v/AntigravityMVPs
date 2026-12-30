@@ -6,16 +6,31 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { DEFAULT_CONFIG } from '@/data/config';
 import { INITIAL_COMBOS, INITIAL_MENU } from '@/data/menu';
 import { INITIAL_CLIENTES, INITIAL_PEDIDOS } from '@/data/seed';
+import {
+  generateAvailableSlots,
+  type ScheduleSlotsResult,
+} from '@/lib/checkout';
 import { getTodayIsoDate } from '@/lib/format';
 import { resolveThemeForTime } from '@/lib/status';
-import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '@/lib/storage';
+import {
+  clearCheckoutDraft,
+  loadCartState,
+  loadCheckoutDraft,
+  loadFromStorage,
+  saveCartState,
+  saveCheckoutDraft,
+  saveToStorage,
+  STORAGE_KEYS,
+} from '@/lib/storage';
 import type {
   CartItem,
+  CheckoutDraft,
   ClienteCRM,
   ComboOffer,
   EstadoPedido,
@@ -23,6 +38,8 @@ import type {
   MenuFilters,
   MenuItem,
   MetodoPago,
+  OrderMode,
+  PaymentStatus,
   Pedido,
   ResolvedTheme,
   RestaurantConfig,
@@ -32,16 +49,21 @@ import type {
 
 interface SubmitPedidoInput {
   tipoEntrega: TipoEntrega;
+  orderMode?: OrderMode;
   mesaId?: string;
   horaExacta?: string;
+  scheduledDate?: string;
+  scheduledSlot?: string;
   clienteNombre?: string;
   clienteTelefono?: string;
   direccionEnvio?: string;
   notas?: string;
   metodoPago: MetodoPago;
+  paymentStatus?: PaymentStatus;
   requiereFactura?: boolean;
   transferenciaConfirmada?: boolean;
   costoEnvio?: number;
+  recargoEnvio?: number;
 }
 
 interface RestaurantContextValue {
@@ -53,8 +75,12 @@ interface RestaurantContextValue {
   clientes: ClienteCRM[];
   llamados: LlamadoMozo[];
   cart: CartItem[];
+  activeCartItems: CartItem[];
   cartCount: number;
   cartSubtotal: number;
+  pendingRemovalCount: number;
+  isSubmitting: boolean;
+  checkoutDraft: CheckoutDraft;
   menuFilters: MenuFilters;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
@@ -67,15 +93,27 @@ interface RestaurantContextValue {
   // Filtros
   setMenuFilters: (updater: MenuFilters | ((prev: MenuFilters) => MenuFilters)) => void;
 
-  // Carrito
+  // Carrito y stock
+  getItemStockCap: (itemId: string) => number;
   addToCart: (item: CartItem) => void;
   addManyToCart: (items: CartItem[]) => void;
   updateCartQty: (itemId: string, delta: number) => void;
+  confirmRemoveCartItem: (itemId: string) => void;
+  restoreCartItem: (itemId: string) => void;
+  discardPendingRemovalItems: () => void;
   removeFromCart: (itemId: string) => void;
   clearCart: () => void;
 
+  // Borrador de checkout y franjas horarias
+  updateCheckoutDraft: (patch: Partial<CheckoutDraft>) => void;
+  resetCheckoutDraft: () => void;
+  getAvailableSlotsForDate: (
+    dateIso: string,
+    mode: 'delivery' | 'pickup'
+  ) => ScheduleSlotsResult;
+
   // Pedidos & Mesa
-  submitPedido: (input: SubmitPedidoInput) => Pedido;
+  submitPedido: (input: SubmitPedidoInput) => Pedido | null;
   updatePedidoEstado: (pedidoId: string, estado: EstadoPedido) => void;
   callWaiter: (mesaId: string, motivo: string) => { ok: boolean; remainingSec: number };
   resolveLlamado: (llamadoId: string) => void;
@@ -107,6 +145,20 @@ const DEFAULT_FILTERS: MenuFilters = {
   ocultarAgotados: false,
 };
 
+function buildDefaultCheckoutDraft(): CheckoutDraft {
+  return {
+    orderMode: 'pickup',
+    clienteNombre: '',
+    clienteTelefono: '',
+    direccionEnvio: '',
+    notas: '',
+    scheduledDate: getTodayIsoDate(),
+    scheduledSlot: '',
+    metodoPago: 'transferencia',
+    transferenciaConfirmada: false,
+  };
+}
+
 const RestaurantContext = createContext<RestaurantContextValue | null>(null);
 
 export function RestaurantProvider({ children }: { children: React.ReactNode }) {
@@ -118,6 +170,13 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [clientes, setClientes] = useState<ClienteCRM[]>(INITIAL_CLIENTES);
   const [llamados, setLlamados] = useState<LlamadoMozo[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [checkoutDraft, setCheckoutDraft] = useState<CheckoutDraft>(
+    buildDefaultCheckoutDraft
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const submitUnlockTimerRef = useRef<number | null>(null);
+
   const [menuFilters, setMenuFiltersState] = useState<MenuFilters>(DEFAULT_FILTERS);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>('auto');
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
@@ -132,9 +191,24 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setConfig({
       ...DEFAULT_CONFIG,
       ...savedConfig,
-      horarios: { ...DEFAULT_CONFIG.horarios, ...savedConfig.horarios },
+      horarios: {
+        ...DEFAULT_CONFIG.horarios,
+        ...savedConfig.horarios,
+        slotIntervalMin:
+          savedConfig.horarios?.slotIntervalMin === 30 ? 30 : 15,
+        diasAnticipacionMax:
+          savedConfig.horarios?.diasAnticipacionMax ??
+          DEFAULT_CONFIG.horarios.diasAnticipacionMax,
+      },
       tema: { ...DEFAULT_CONFIG.tema, ...savedConfig.tema },
-      delivery: { ...DEFAULT_CONFIG.delivery, ...savedConfig.delivery },
+      delivery: {
+        ...DEFAULT_CONFIG.delivery,
+        ...savedConfig.delivery,
+        recargoEnvio: savedConfig.delivery?.recargoEnvio ?? 0,
+        maxStockPorItemDefault:
+          savedConfig.delivery?.maxStockPorItemDefault ??
+          DEFAULT_CONFIG.delivery.maxStockPorItemDefault,
+      },
       transferencia: {
         ...DEFAULT_CONFIG.transferencia,
         ...savedConfig.transferencia,
@@ -160,7 +234,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setPedidos(loadFromStorage<Pedido[]>(STORAGE_KEYS.pedidos, INITIAL_PEDIDOS));
     setClientes(loadFromStorage<ClienteCRM[]>(STORAGE_KEYS.clientes, INITIAL_CLIENTES));
     setLlamados(loadFromStorage<LlamadoMozo[]>(STORAGE_KEYS.llamados, []));
-    setCart(loadFromStorage<CartItem[]>(STORAGE_KEYS.cart, []));
+    setCart(loadCartState());
+    setCheckoutDraft(loadCheckoutDraft(buildDefaultCheckoutDraft()));
     setMenuFiltersState(
       loadFromStorage<MenuFilters>(STORAGE_KEYS.filters, DEFAULT_FILTERS)
     );
@@ -173,6 +248,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       loadFromStorage<number>(STORAGE_KEYS.waiterCooldown, 0)
     );
     setHydrated(true);
+
+    return () => {
+      if (submitUnlockTimerRef.current !== null) {
+        window.clearTimeout(submitUnlockTimerRef.current);
+      }
+    };
   }, []);
 
   // Aplicación de tema automático/manual al <html>
@@ -226,8 +307,13 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (!hydrated) return;
-    saveToStorage(STORAGE_KEYS.cart, cart);
+    saveCartState(cart);
   }, [hydrated, cart]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveCheckoutDraft(checkoutDraft);
+  }, [hydrated, checkoutDraft]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -263,82 +349,231 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
-  const addToCart = useCallback((item: CartItem) => {
-    setCart((prev) => {
-      const existing = prev.find((c) => c.itemId === item.itemId);
-      if (existing) {
-        return prev.map((c) =>
-          c.itemId === item.itemId
-            ? { ...c, cantidad: c.cantidad + item.cantidad }
-            : c
-        );
+  // Tope de stock por ítem (fallback seguro en config.delivery.maxStockPorItemDefault)
+  const getItemStockCap = useCallback(
+    (itemId: string): number => {
+      const defaultCap = Math.max(
+        1,
+        config.delivery.maxStockPorItemDefault ?? 20
+      );
+      const found = menu.find((m) => m.id === itemId);
+      if (!found) {
+        const combo = combos.find((c) => c.id === itemId);
+        if (combo && !combo.disponible) return 0;
+        return defaultCap;
       }
-      return [...prev, item];
-    });
-  }, []);
+      if (!found.disponible) return 0;
+      if (typeof found.stockMax === 'number' && found.stockMax >= 0) {
+        return Math.floor(found.stockMax);
+      }
+      return defaultCap;
+    },
+    [menu, combos, config.delivery.maxStockPorItemDefault]
+  );
 
-  const addManyToCart = useCallback((items: CartItem[]) => {
-    setCart((prev) => {
-      const next = [...prev];
-      for (const incoming of items) {
-        const idx = next.findIndex((c) => c.itemId === incoming.itemId);
-        if (idx >= 0) {
-          next[idx] = {
-            ...next[idx],
-            cantidad: next[idx].cantidad + incoming.cantidad,
-          };
-        } else {
-          next.push(incoming);
+  const addToCart = useCallback(
+    (item: CartItem) => {
+      const cap = getItemStockCap(item.itemId);
+      if (cap <= 0 || item.cantidad <= 0) return;
+
+      setCart((prev) => {
+        const existing = prev.find((c) => c.itemId === item.itemId);
+        if (existing) {
+          const baseQty = existing.pendingRemoval ? 0 : existing.cantidad;
+          const nextQty = Math.min(cap, baseQty + item.cantidad);
+          return prev.map((c) =>
+            c.itemId === item.itemId
+              ? {
+                  ...c,
+                  cantidad: nextQty,
+                  pendingRemoval: false,
+                  stockMax: cap,
+                  notas: item.notas ?? c.notas,
+                }
+              : c
+          );
         }
-      }
-      return next;
-    });
-  }, []);
+        return [
+          ...prev,
+          {
+            ...item,
+            cantidad: Math.min(cap, item.cantidad),
+            pendingRemoval: false,
+            stockMax: cap,
+          },
+        ];
+      });
+    },
+    [getItemStockCap]
+  );
 
-  const updateCartQty = useCallback((itemId: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((c) =>
-          c.itemId === itemId ? { ...c, cantidad: c.cantidad + delta } : c
-        )
-        .filter((c) => c.cantidad > 0)
-    );
-  }, []);
+  const addManyToCart = useCallback(
+    (items: CartItem[]) => {
+      setCart((prev) => {
+        const next = [...prev];
+        for (const incoming of items) {
+          const cap = getItemStockCap(incoming.itemId);
+          if (cap <= 0 || incoming.cantidad <= 0) continue;
+          const idx = next.findIndex((c) => c.itemId === incoming.itemId);
+          if (idx >= 0) {
+            const baseQty = next[idx].pendingRemoval ? 0 : next[idx].cantidad;
+            next[idx] = {
+              ...next[idx],
+              cantidad: Math.min(cap, baseQty + incoming.cantidad),
+              pendingRemoval: false,
+              stockMax: cap,
+            };
+          } else {
+            next.push({
+              ...incoming,
+              cantidad: Math.min(cap, incoming.cantidad),
+              pendingRemoval: false,
+              stockMax: cap,
+            });
+          }
+        }
+        return next;
+      });
+    },
+    [getItemStockCap]
+  );
 
-  const removeFromCart = useCallback((itemId: string) => {
+  /**
+   * Al decrementar desde 1, fija `cantidad = 0` y `pendingRemoval = true`
+   * (nunca negativo ni eliminado automáticamente).
+   */
+  const updateCartQty = useCallback(
+    (itemId: string, delta: number) => {
+      const cap = getItemStockCap(itemId);
+      setCart((prev) =>
+        prev.map((c) => {
+          if (c.itemId !== itemId) return c;
+          const nextRaw = c.cantidad + delta;
+          if (nextRaw <= 0) {
+            return { ...c, cantidad: 0, pendingRemoval: true };
+          }
+          const upper = cap > 0 ? cap : c.stockMax ?? nextRaw;
+          return {
+            ...c,
+            cantidad: Math.min(upper, nextRaw),
+            pendingRemoval: false,
+            stockMax: upper,
+          };
+        })
+      );
+    },
+    [getItemStockCap]
+  );
+
+  const confirmRemoveCartItem = useCallback((itemId: string) => {
     setCart((prev) => prev.filter((c) => c.itemId !== itemId));
   }, []);
 
+  const restoreCartItem = useCallback(
+    (itemId: string) => {
+      const cap = getItemStockCap(itemId);
+      if (cap <= 0) return;
+      setCart((prev) =>
+        prev.map((c) =>
+          c.itemId === itemId
+            ? { ...c, cantidad: 1, pendingRemoval: false, stockMax: cap }
+            : c
+        )
+      );
+    },
+    [getItemStockCap]
+  );
+
+  const discardPendingRemovalItems = useCallback(() => {
+    setCart((prev) => prev.filter((c) => !c.pendingRemoval && c.cantidad > 0));
+  }, []);
+
+  const removeFromCart = confirmRemoveCartItem;
+
   const clearCart = useCallback(() => setCart([]), []);
 
-  const cartCount = useMemo(
-    () => cart.reduce((acc, item) => acc + item.cantidad, 0),
+  const activeCartItems = useMemo(
+    () => cart.filter((item) => !item.pendingRemoval && item.cantidad > 0),
     [cart]
+  );
+
+  const pendingRemovalCount = useMemo(
+    () => cart.filter((item) => item.pendingRemoval || item.cantidad <= 0).length,
+    [cart]
+  );
+
+  const cartCount = useMemo(
+    () => activeCartItems.reduce((acc, item) => acc + item.cantidad, 0),
+    [activeCartItems]
   );
 
   const cartSubtotal = useMemo(
-    () => cart.reduce((acc, item) => acc + item.precioUnitario * item.cantidad, 0),
-    [cart]
+    () =>
+      activeCartItems.reduce(
+        (acc, item) => acc + item.precioUnitario * item.cantidad,
+        0
+      ),
+    [activeCartItems]
+  );
+
+  const updateCheckoutDraft = useCallback((patch: Partial<CheckoutDraft>) => {
+    setCheckoutDraft((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetCheckoutDraft = useCallback(() => {
+    clearCheckoutDraft();
+    setCheckoutDraft(buildDefaultCheckoutDraft());
+  }, []);
+
+  const getAvailableSlotsForDate = useCallback(
+    (dateIso: string, mode: 'delivery' | 'pickup'): ScheduleSlotsResult => {
+      return generateAvailableSlots(config, dateIso, mode);
+    },
+    [config]
   );
 
   const submitPedido = useCallback(
-    (input: SubmitPedidoInput): Pedido => {
-      const subtotal = cart.reduce(
+    (input: SubmitPedidoInput): Pedido | null => {
+      if (submittingRef.current) return null;
+
+      const validItems = cart.filter(
+        (c) => !c.pendingRemoval && c.cantidad > 0
+      );
+      if (validItems.length === 0) return null;
+
+      const subtotal = validItems.reduce(
         (acc, c) => acc + c.precioUnitario * c.cantidad,
         0
       );
-      const costoEnvio = input.costoEnvio ?? 0;
+      if (subtotal <= 0) return null;
+
+      submittingRef.current = true;
+      setIsSubmitting(true);
+
+      const costoEnvio = Math.max(0, input.costoEnvio ?? 0);
+      const recargoEnvio = Math.max(0, input.recargoEnvio ?? 0);
+      const resolvedPaymentStatus: PaymentStatus =
+        input.paymentStatus ??
+        (input.metodoPago === 'transferencia'
+          ? input.transferenciaConfirmada
+            ? 'transfer_confirmed'
+            : 'transfer_pending'
+          : 'pending');
+
       const newOrder: Pedido = {
         id: `ped-${Date.now()}`,
         codigo: `BO-${Math.floor(100 + Math.random() * 900)}`,
         tipoEntrega: input.tipoEntrega,
+        orderMode: input.orderMode,
         mesaId: input.mesaId,
-        horaExacta: input.horaExacta,
-        clienteNombre: input.clienteNombre,
-        clienteTelefono: input.clienteTelefono,
-        direccionEnvio: input.direccionEnvio,
-        notas: input.notas,
-        items: cart.map((c) => ({
+        horaExacta: input.horaExacta ?? input.scheduledSlot,
+        scheduledDate: input.scheduledDate,
+        scheduledSlot: input.scheduledSlot,
+        clienteNombre: input.clienteNombre?.trim(),
+        clienteTelefono: input.clienteTelefono?.trim(),
+        direccionEnvio: input.direccionEnvio?.trim(),
+        notas: input.notas?.trim(),
+        items: validItems.map((c) => ({
           itemId: c.itemId,
           nombre: c.nombre,
           cantidad: c.cantidad,
@@ -347,14 +582,29 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         })),
         subtotal,
         costoEnvio,
-        total: subtotal + costoEnvio,
+        recargoEnvio,
+        total: subtotal + costoEnvio + recargoEnvio,
         metodoPago: input.metodoPago,
+        paymentStatus: resolvedPaymentStatus,
         requiereFactura: input.requiereFactura,
         transferenciaConfirmada: input.transferenciaConfirmada,
         estado: 'nuevo',
         createdAt: new Date().toISOString(),
       };
+
       setPedidos((prev) => [newOrder, ...prev]);
+      // Descartar pendientes en 0 al confirmar pedido
+      setCart((prev) => prev.filter((c) => !c.pendingRemoval && c.cantidad > 0));
+
+      if (submitUnlockTimerRef.current !== null) {
+        window.clearTimeout(submitUnlockTimerRef.current);
+      }
+      submitUnlockTimerRef.current = window.setTimeout(() => {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        submitUnlockTimerRef.current = null;
+      }, 700);
+
       return newOrder;
     },
     [cart]
@@ -488,6 +738,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setClientes(INITIAL_CLIENTES);
     setLlamados([]);
     setCart([]);
+    clearCheckoutDraft();
+    setCheckoutDraft(buildDefaultCheckoutDraft());
     setMenuFiltersState(DEFAULT_FILTERS);
     setThemePreferenceState('auto');
     setWaiterCooldownUntil(0);
@@ -502,8 +754,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     clientes,
     llamados,
     cart,
+    activeCartItems,
     cartCount,
     cartSubtotal,
+    pendingRemovalCount,
+    isSubmitting,
+    checkoutDraft,
     menuFilters,
     themePreference,
     resolvedTheme,
@@ -511,11 +767,18 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setThemePreference,
     cycleThemePreference,
     setMenuFilters,
+    getItemStockCap,
     addToCart,
     addManyToCart,
     updateCartQty,
+    confirmRemoveCartItem,
+    restoreCartItem,
+    discardPendingRemovalItems,
     removeFromCart,
     clearCart,
+    updateCheckoutDraft,
+    resetCheckoutDraft,
+    getAvailableSlotsForDate,
     submitPedido,
     updatePedidoEstado,
     callWaiter,

@@ -2,11 +2,14 @@ import type {
   ClienteCRM,
   FaqItem,
   MetodoPago,
+  OrderMode,
+  PaymentStatus,
   PedidoItem,
   ReservaZona,
   RestaurantConfig,
   TipoEntrega,
 } from '@/types/restaurant';
+import { formatIsoDateDisplay } from './checkout';
 import { formatPrice } from './format';
 
 export function buildWhatsAppUrl(phone: string, text: string): string {
@@ -45,24 +48,37 @@ export function formatReservaWhatsApp(
 
 export interface PedidoWhatsAppPayload {
   tipoEntrega: TipoEntrega;
+  orderMode?: OrderMode;
   horaExacta?: string;
+  scheduledDate?: string;
+  scheduledSlot?: string;
   clienteNombre?: string;
+  clienteTelefono?: string;
   direccionEnvio?: string;
   notas?: string;
   items: PedidoItem[];
   subtotal: number;
   costoEnvio: number;
+  recargoEnvio?: number;
   total: number;
   metodoPago: MetodoPago;
+  paymentStatus?: PaymentStatus;
   transferenciaConfirmada?: boolean;
 }
 
 const ENTREGA_LABEL: Record<TipoEntrega, string> = {
-  mesa: 'Consumo en Mesa',
-  barra: 'Consumo en Barra',
+  mesa: 'Consumo en Mesa (QR)',
+  barra: 'Consumo en Barra (QR)',
   delivery: 'Delivery',
-  retiro: 'Retiro (Take Away)',
+  retiro: 'Retiro en local (Take Away)',
   comer_en_local: 'Comer en el local (encargo previo)',
+};
+
+const ORDER_MODE_LABEL: Record<OrderMode, string> = {
+  table_qr: 'Consumo en Mesa (QR)',
+  bar_qr: 'Consumo en Barra (QR)',
+  delivery: 'Delivery',
+  pickup: 'Retiro en local (Take Away)',
 };
 
 const PAGO_LABEL: Record<MetodoPago, string> = {
@@ -75,53 +91,87 @@ export function formatPedidoWhatsApp(
   order: PedidoWhatsAppPayload,
   config: RestaurantConfig
 ): string {
+  const modeLabel = order.orderMode
+    ? ORDER_MODE_LABEL[order.orderMode]
+    : ENTREGA_LABEL[order.tipoEntrega];
+
+  const isDelivery =
+    order.orderMode === 'delivery' || order.tipoEntrega === 'delivery';
+  const isQrInVenue =
+    order.orderMode === 'table_qr' ||
+    order.orderMode === 'bar_qr' ||
+    order.tipoEntrega === 'mesa' ||
+    order.tipoEntrega === 'barra';
+
   const lines = [
     `*Nuevo Pedido — ${config.nombre}*`,
     `━━━━━━━━━━━━━━━━`,
-    `• Modalidad: ${ENTREGA_LABEL[order.tipoEntrega]}`,
+    `• Modalidad: ${modeLabel}`,
   ];
 
-  if (order.horaExacta) {
-    lines.push(`• Horario exacto: ${order.horaExacta} hs`);
-  }
-  if (order.clienteNombre?.trim()) {
-    lines.push(`• Nombre: ${order.clienteNombre.trim()}`);
-  }
-  if (order.tipoEntrega === 'delivery' && order.direccionEnvio?.trim()) {
-    lines.push(`• Dirección: ${order.direccionEnvio.trim()}`);
+  if (!isQrInVenue) {
+    if (order.scheduledDate && order.scheduledSlot) {
+      lines.push(
+        `• Programado para: ${formatIsoDateDisplay(order.scheduledDate)} · ${order.scheduledSlot} hs`
+      );
+    } else if (order.horaExacta) {
+      lines.push(`• Horario exacto: ${order.horaExacta} hs`);
+    }
+    if (order.clienteNombre?.trim()) {
+      lines.push(`• Nombre: ${order.clienteNombre.trim()}`);
+    }
+    if (order.clienteTelefono?.trim()) {
+      lines.push(`• Teléfono/WhatsApp: ${order.clienteTelefono.trim()}`);
+    }
+    if (isDelivery && order.direccionEnvio?.trim()) {
+      lines.push(`• Dirección: ${order.direccionEnvio.trim()}`);
+    }
   }
 
   lines.push('', '*Detalle:*');
-  for (const item of order.items) {
+  const activeItems = order.items.filter((item) => item.cantidad > 0);
+  for (const item of activeItems) {
     const lineTotal = formatPrice(item.precioUnitario * item.cantidad);
     lines.push(`  ${item.cantidad}x ${item.nombre} — ${lineTotal}`);
+    if (item.notas?.trim()) {
+      lines.push(`     ↳ Aclaración: ${item.notas.trim()}`);
+    }
   }
 
   lines.push('', `• Subtotal: ${formatPrice(order.subtotal)}`);
-  if (order.tipoEntrega === 'delivery') {
+  if (isDelivery) {
     lines.push(
       `• Envío: ${
         order.costoEnvio === 0 ? 'GRATIS' : formatPrice(order.costoEnvio)
       }`
     );
   }
+  if (order.recargoEnvio && order.recargoEnvio > 0) {
+    lines.push(`• Recargo: ${formatPrice(order.recargoEnvio)}`);
+  }
   lines.push(`*• Total estimado: ${formatPrice(order.total)}*`);
   lines.push(`• Medio de pago: ${PAGO_LABEL[order.metodoPago]}`);
 
   if (order.metodoPago === 'transferencia') {
+    const confirmed =
+      order.transferenciaConfirmada ||
+      order.paymentStatus === 'transfer_confirmed';
     lines.push(
       '',
       `*Pago por transferencia previa:*`,
       `Alias: ${config.transferencia.alias}`,
+      `CBU: ${config.transferencia.cbu}`,
       `Titular: ${config.transferencia.titular}`,
-      order.transferenciaConfirmada
-        ? 'Confirmo que realizaré/adjuntaré el comprobante antes de comenzar la preparación.'
-        : 'Por favor confirmame disponibilidad para transferir y enviar el comprobante.'
+      `Estado: ${
+        confirmed
+          ? 'Confirmado — adjunto comprobante antes de comenzar la preparación.'
+          : 'Pendiente — confirmame disponibilidad para transferir y enviar comprobante.'
+      }`
     );
   }
 
   if (order.notas?.trim()) {
-    lines.push('', `• Notas: ${order.notas.trim()}`);
+    lines.push('', `• Aclaraciones generales: ${order.notas.trim()}`);
   }
 
   return lines.join('\n');

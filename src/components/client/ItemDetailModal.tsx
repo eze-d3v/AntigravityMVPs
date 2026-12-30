@@ -22,9 +22,11 @@ export function ItemDetailModal({
   onSelectItem,
   onAddedFeedback,
 }: ItemDetailModalProps) {
-  const { menu, addToCart } = useRestaurant();
+  const { menu, addToCart, getItemStockCap } = useRestaurant();
   const [qty, setQty] = useState(1);
   const [notas, setNotas] = useState('');
+
+  const stockCap = item ? getItemStockCap(item.id) : 0;
 
   useEffect(() => {
     setQty(1);
@@ -199,9 +201,12 @@ export function ItemDetailModal({
                 <span className="w-7 text-center text-base font-bold">{qty}</span>
                 <button
                   type="button"
-                  onClick={() => setQty((q) => q + 1)}
+                  onClick={() =>
+                    setQty((q) => Math.min(stockCap > 0 ? stockCap : q + 1, q + 1))
+                  }
+                  disabled={stockCap > 0 && qty >= stockCap}
                   aria-label="Sumar"
-                  className="flex h-12 w-10 items-center justify-center rounded-xl text-ink transition hover:bg-surface"
+                  className="flex h-12 w-10 items-center justify-center rounded-xl text-ink transition hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Plus className="h-4 w-4" />
                 </button>

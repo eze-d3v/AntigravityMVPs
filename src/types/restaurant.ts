@@ -62,6 +62,8 @@ export interface MenuItem {
   etiquetas: DietaryTag[];
   imagenKey: MediaKey;
   disponible: boolean;
+  /** Tope opcional de stock por pedido (si se omite usa config.delivery.maxStockPorItemDefault) */
+  stockMax?: number;
   tiempoPrepMin?: number;
   destacado?: boolean;
   /** IDs de platos/bebidas sugeridos al abrir el detalle (maridajes / picadas) */
@@ -108,14 +110,25 @@ export interface LlamadoMozo {
   resuelto: boolean;
 }
 
+export type OrderMode = 'table_qr' | 'bar_qr' | 'delivery' | 'pickup';
+
+export type PaymentStatus =
+  | 'pending'
+  | 'transfer_pending'
+  | 'transfer_confirmed'
+  | 'paid';
+
 export interface CartItem {
   itemId: string;
   nombre: string;
   precioUnitario: number;
+  /** Puede ser 0 cuando está pendiente de confirmación de baja (`pendingRemoval`) */
   cantidad: number;
   imagenKey: MediaKey;
   esCombo?: boolean;
   notas?: string;
+  pendingRemoval?: boolean;
+  stockMax?: number;
 }
 
 export type TipoEntrega =
@@ -146,8 +159,11 @@ export interface Pedido {
   id: string;
   codigo: string;
   tipoEntrega: TipoEntrega;
+  orderMode?: OrderMode;
   mesaId?: string;
   horaExacta?: string;
+  scheduledDate?: string;
+  scheduledSlot?: string;
   clienteNombre?: string;
   clienteTelefono?: string;
   direccionEnvio?: string;
@@ -155,12 +171,26 @@ export interface Pedido {
   items: PedidoItem[];
   subtotal: number;
   costoEnvio: number;
+  recargoEnvio?: number;
   total: number;
   metodoPago: MetodoPago;
+  paymentStatus?: PaymentStatus;
   requiereFactura?: boolean;
   transferenciaConfirmada?: boolean;
   estado: EstadoPedido;
   createdAt: string;
+}
+
+export interface CheckoutDraft {
+  orderMode: 'delivery' | 'pickup';
+  clienteNombre: string;
+  clienteTelefono: string;
+  direccionEnvio: string;
+  notas: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  metodoPago: MetodoPago;
+  transferenciaConfirmada: boolean;
 }
 
 export interface ClienteCRM {
@@ -183,6 +213,10 @@ export interface HorarioConfig {
   mediodia: HorarioFranja;
   noche: HorarioFranja;
   textoResumen: string;
+  /** Intervalo de franjas horarias programables en minutos (fallback: 15) */
+  slotIntervalMin?: 15 | 30;
+  /** Días máximos hacia adelante para programar pedidos (fallback: 7) */
+  diasAnticipacionMax?: number;
 }
 
 export interface TemaConfig {
@@ -201,6 +235,10 @@ export interface DeliveryConfig {
   costoEnvio: number;
   envioGratisDesde: number;
   tiempoEstimadoMin: number;
+  /** Recargo opcional para delivery/empaque (fallback: 0) */
+  recargoEnvio?: number;
+  /** Tope de stock por ítem si el producto no define `stockMax` (fallback: 20) */
+  maxStockPorItemDefault?: number;
 }
 
 export interface ZonaQrConfig {

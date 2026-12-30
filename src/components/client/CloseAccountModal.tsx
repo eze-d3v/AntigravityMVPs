@@ -47,19 +47,23 @@ export function CloseAccountModal({
   const totalMesa = useMemo(() => {
     const ordersSum = activeOrders.reduce((acc, p) => acc + p.total, 0);
     if (ordersSum > 0) return ordersSum;
-    return cart.reduce((acc, c) => acc + c.precioUnitario * c.cantidad, 0);
+    return cart
+      .filter((c) => !c.pendingRemoval && c.cantidad > 0)
+      .reduce((acc, c) => acc + c.precioUnitario * c.cantidad, 0);
   }, [activeOrders, cart]);
 
   const allItems = useMemo(() => {
     if (activeOrders.length > 0) {
       return activeOrders.flatMap((o) => o.items);
     }
-    return cart.map((c) => ({
-      itemId: c.itemId,
-      nombre: c.nombre,
-      cantidad: c.cantidad,
-      precioUnitario: c.precioUnitario,
-    }));
+    return cart
+      .filter((c) => !c.pendingRemoval && c.cantidad > 0)
+      .map((c) => ({
+        itemId: c.itemId,
+        nombre: c.nombre,
+        cantidad: c.cantidad,
+        precioUnitario: c.precioUnitario,
+      }));
   }, [activeOrders, cart]);
 
   const handleCloseAccount = () => {

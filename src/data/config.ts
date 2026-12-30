@@ -31,6 +31,8 @@ export const DEFAULT_CONFIG: RestaurantConfig = {
     mediodia: { apertura: '12:00', cierre: '16:00' },
     noche: { apertura: '19:00', cierre: '01:00' },
     textoResumen: 'Todos los días · 12:00–16:00 y 19:00–01:00',
+    slotIntervalMin: 15,
+    diasAnticipacionMax: 7,
   },
 
   tema: {
@@ -42,6 +44,8 @@ export const DEFAULT_CONFIG: RestaurantConfig = {
     costoEnvio: 2500,
     envioGratisDesde: 35000,
     tiempoEstimadoMin: 35,
+    recargoEnvio: 0,
+    maxStockPorItemDefault: 20,
   },
 
   transferencia: {

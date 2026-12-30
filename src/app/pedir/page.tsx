@@ -16,7 +16,7 @@ import { LiveMenuSection } from '@/components/client/LiveMenuSection';
 import { ItemDetailModal } from '@/components/client/ItemDetailModal';
 import {
   GuidedCheckoutModal,
-  type OrderMode,
+  type ExternalOrderMode,
 } from '@/components/client/GuidedCheckoutModal';
 import { ReservationModal } from '@/components/client/ReservationModal';
 import { WhatsappFaqSection } from '@/components/client/WhatsappFaqSection';
@@ -28,8 +28,19 @@ import type { MenuItem } from '@/types/restaurant';
  * carrito persistente, cierre guiado en 3 pasos, Reservas y FAQ.
  */
 export default function PedirPage() {
-  const { config, cartCount, cartSubtotal } = useRestaurant();
-  const [mode, setMode] = useState<OrderMode>('retiro');
+  const {
+    config,
+    cart,
+    cartCount,
+    cartSubtotal,
+    pendingRemovalCount,
+    checkoutDraft,
+    updateCheckoutDraft,
+  } = useRestaurant();
+  const mode: ExternalOrderMode =
+    checkoutDraft.orderMode === 'delivery' ? 'delivery' : 'pickup';
+  const setMode = (next: ExternalOrderMode) =>
+    updateCheckoutDraft({ orderMode: next });
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [reserveOpen, setReserveOpen] = useState(false);
@@ -41,7 +52,7 @@ export default function PedirPage() {
   };
 
   return (
-    <div className={`min-h-screen bg-bg ${cartCount > 0 ? 'pb-28' : 'pb-10'}`}>
+    <div className={`min-h-screen bg-bg ${cart.length > 0 ? 'pb-28' : 'pb-10'}`}>
       <Navbar
         backHref="/"
         pageLabel="Carta y encargos"
@@ -62,9 +73,9 @@ export default function PedirPage() {
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setMode('retiro')}
+                onClick={() => setMode('pickup')}
                 className={`flex min-h-[68px] flex-col items-start justify-center rounded-2xl border p-3.5 text-left transition ${
-                  mode === 'retiro'
+                  mode === 'pickup'
                     ? 'border-accent bg-accent-soft text-accent'
                     : 'border-border bg-elevated text-ink hover:bg-surface'
                 }`}
@@ -140,8 +151,8 @@ export default function PedirPage() {
         {config.nombre} · {config.horarios.textoResumen}
       </footer>
 
-      {/* Única acción principal fija cuando hay ítems en carrito */}
-      {cartCount > 0 && (
+      {/* Única acción principal fija cuando hay ítems o pendientes en 0 */}
+      {cart.length > 0 && (
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 p-3 pb-4">
           <button
             type="button"
@@ -150,11 +161,16 @@ export default function PedirPage() {
           >
             <span className="flex items-center gap-2 text-sm font-semibold">
               <ShoppingBag className="h-4 w-4" />
-              {cartCount} {cartCount === 1 ? 'ítem' : 'ítems'} ·{' '}
-              {formatPrice(cartSubtotal)}
+              {cartCount > 0
+                ? `${cartCount} ${cartCount === 1 ? 'ítem' : 'ítems'} · ${formatPrice(
+                    cartSubtotal
+                  )}`
+                : `${pendingRemovalCount} pendiente${
+                    pendingRemovalCount === 1 ? '' : 's'
+                  } de baja`}
             </span>
             <span className="flex items-center gap-1 text-sm font-bold">
-              Continuar
+              {cartCount > 0 ? 'Continuar' : 'Revisar'}
               <ArrowRight className="h-4 w-4" />
             </span>
           </button>
@@ -165,7 +181,7 @@ export default function PedirPage() {
       {toast && (
         <div
           className={`animate-fade-up fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-xs font-semibold text-bg shadow-elevated ${
-            cartCount > 0 ? 'bottom-24' : 'bottom-6'
+            cart.length > 0 ? 'bottom-24' : 'bottom-6'
           }`}
         >
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
