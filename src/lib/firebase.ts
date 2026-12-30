@@ -17,11 +17,25 @@ const app =
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-export function isAdminUser(user: User | null): boolean {
+export function normalizeEmail(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase();
+}
+
+export function isValidLowercaseEmail(email: string): boolean {
+  return (
+    email.length >= 5 &&
+    email.length <= 254 &&
+    /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)
+  );
+}
+
+export function isOwnerAdminUser(user: User | null): boolean {
   return Boolean(
     user &&
       user.emailVerified &&
-      user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+      normalizeEmail(user.email) === ADMIN_EMAIL.toLowerCase()
   );
 }
 

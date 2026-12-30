@@ -124,7 +124,7 @@
           "type": "string",
           "description": "ISO-8601 UTC creation timestamp",
           "maxLength": 35,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[.]\\d{3}Z$"
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d[.]\\d{3}Z$"
         }
       },
       "required": [
@@ -182,7 +182,7 @@
           "type": "string",
           "description": "ISO-8601 UTC creation timestamp",
           "maxLength": 35,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[.]\\d{3}Z$"
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d[.]\\d{3}Z$"
         }
       },
       "required": [
@@ -193,16 +193,50 @@
         "resuelto",
         "createdAt"
       ]
+    },
+    "EncargadoStaff": {
+      "title": "Encargado Staff",
+      "description": "Authorized restaurant manager Google account added by the owner admin",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercase verified Google email address (matches document ID)",
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$"
+        },
+        "nombre": {
+          "type": "string",
+          "description": "Display label for the staff member or device",
+          "maxLength": 80
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the owner admin who authorized this staff account",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 UTC creation timestamp",
+          "maxLength": 35,
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d[.]\\d{3}Z$"
+        }
+      },
+      "required": ["email", "nombre", "addedByUid", "createdAt"]
     }
   },
   "firestore": {
     "/pedidos/{pedidoId}": {
       "schema": "Pedido",
-      "description": "Real-time restaurant orders created by authenticated customers and managed by the restaurant admin"
+      "description": "Real-time restaurant orders created by authenticated customers and managed by authorized encargados"
     },
     "/llamados/{llamadoId}": {
       "schema": "LlamadoMozo",
-      "description": "Real-time table/bar waiter and bill calls created by authenticated customers and resolved by the restaurant admin"
+      "description": "Real-time table/bar waiter and bill calls created by authenticated customers and resolved by authorized encargados"
+    },
+    "/encargados/{email}": {
+      "schema": "EncargadoStaff",
+      "description": "Authorized restaurant staff emails managed exclusively by the owner admin"
     }
   }
 }

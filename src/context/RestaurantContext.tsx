@@ -11,6 +11,7 @@ import React, {
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -24,11 +25,14 @@ import { DEFAULT_CONFIG } from '@/data/config';
 import { INITIAL_COMBOS, INITIAL_MENU } from '@/data/menu';
 import { INITIAL_CLIENTES } from '@/data/seed';
 import {
+  ADMIN_EMAIL,
   auth,
   db,
   ensureGoogleSignedIn,
   handleFirestoreError,
-  isAdminUser,
+  isOwnerAdminUser,
+  isValidLowercaseEmail,
+  normalizeEmail,
   OperationType,
   signOutFirebase,
   type SignInResult,
@@ -40,6 +44,7 @@ import type {
   CartItem,
   ClienteCRM,
   ComboOffer,
+  EncargadoStaff,
   EstadoPedido,
   LlamadoMozo,
   MenuFilters,
@@ -82,9 +87,14 @@ export interface WaiterActionResult {
 interface RestaurantContextValue {
   hydrated: boolean;
   authReady: boolean;
+  roleReady: boolean;
   realtimeReady: boolean;
   currentUser: User | null;
+  /** true si es el dueño principal o un correo autorizado en /encargados */
   isAdmin: boolean;
+  /** true únicamente para santiagoezequiel2904@gmail.com (puede agregar/quitar encargados) */
+  isOwnerAdmin: boolean;
+  encargados: EncargadoStaff[];
   config: RestaurantConfig;
   menu: MenuItem[];
   combos: ComboOffer[];
@@ -99,9 +109,14 @@ interface RestaurantContextValue {
   resolvedTheme: ResolvedTheme;
   waiterCooldownUntil: number;
 
-  // Autenticación Firebase
+  // Autenticación Firebase & Equipo
   signInWithGoogle: () => Promise<SignInResult>;
   signOutUser: () => Promise<void>;
+  addEncargado: (
+    email: string,
+    nombre: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  removeEncargado: (email: string) => Promise<void>;
 
   // Tema
   setThemePreference: (pref: ThemePreference) => void;
@@ -200,13 +215,25 @@ function deserializeLlamado(data: DocumentData): LlamadoMozo {
   };
 }
 
+function deserializeEncargado(data: DocumentData): EncargadoStaff {
+  return {
+    email: String(data.email ?? ''),
+    nombre: String(data.nombre ?? 'Encargado'),
+    addedByUid: String(data.addedByUid ?? ''),
+    createdAt: String(data.createdAt ?? new Date().toISOString()),
+  };
+}
+
 const RestaurantContext = createContext<RestaurantContextValue | null>(null);
 
 export function RestaurantProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [roleReady, setRoleReady] = useState(false);
   const [realtimeReady, setRealtimeReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isStaffAuthorized, setIsStaffAuthorized] = useState(false);
+  const [encargados, setEncargados] = useState<EncargadoStaff[]>([]);
 
   const [config, setConfig] = useState<RestaurantConfig>(DEFAULT_CONFIG);
   const [menu, setMenu] = useState<MenuItem[]>(INITIAL_MENU);
@@ -222,7 +249,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
   const [waiterCooldownUntil, setWaiterCooldownUntil] = useState<number>(0);
 
-  const isAdmin = useMemo(() => isAdminUser(currentUser), [currentUser]);
+  const isOwnerAdmin = useMemo(
+    () => isOwnerAdminUser(currentUser),
+    [currentUser]
+  );
+  const isAdmin = isOwnerAdmin || isStaffAuthorized;
 
   // Hidratación inicial desde localStorage (config, menú, carrito, tema)
   useEffect(() => {
@@ -282,40 +313,26 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setHydrated(true);
   }, []);
 
-  // Sincronización en tiempo real de pedidos y llamados vía Firestore (gateado por onAuthStateChanged)
+  // Sincronización en tiempo real vía Firestore (gateado por rol de dueño / encargado / cliente)
   useEffect(() => {
     let unsubPedidos: Unsubscribe | null = null;
     let unsubLlamados: Unsubscribe | null = null;
+    let unsubSelfStaff: Unsubscribe | null = null;
+    let unsubAllStaff: Unsubscribe | null = null;
 
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
+    const clearDataListeners = () => {
       unsubPedidos?.();
       unsubPedidos = null;
       unsubLlamados?.();
       unsubLlamados = null;
+    };
 
-      setCurrentUser(user);
-      setAuthReady(true);
+    const attachManagerDataListeners = () => {
+      clearDataListeners();
       setRealtimeReady(false);
 
-      if (!user) {
-        setPedidos([]);
-        setLlamados([]);
-        return;
-      }
-
-      const admin = isAdminUser(user);
-      const pedidosQuery = admin
-        ? collection(db, 'pedidos')
-        : query(collection(db, 'pedidos'), where('customerUid', '==', user.uid));
-      const llamadosQuery = admin
-        ? collection(db, 'llamados')
-        : query(
-            collection(db, 'llamados'),
-            where('customerUid', '==', user.uid)
-          );
-
       unsubPedidos = onSnapshot(
-        pedidosQuery,
+        collection(db, 'pedidos'),
         (snap) => {
           const next = snap.docs
             .map((d) => deserializePedido(d.data()))
@@ -327,7 +344,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       );
 
       unsubLlamados = onSnapshot(
-        llamadosQuery,
+        collection(db, 'llamados'),
         (snap) => {
           const next = snap.docs
             .map((d) => deserializeLlamado(d.data()))
@@ -336,11 +353,95 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'llamados')
       );
+    };
+
+    const attachCustomerDataListeners = (uid: string) => {
+      clearDataListeners();
+      setLlamados([]);
+      setRealtimeReady(false);
+
+      unsubPedidos = onSnapshot(
+        query(collection(db, 'pedidos'), where('customerUid', '==', uid)),
+        (snap) => {
+          const next = snap.docs
+            .map((d) => deserializePedido(d.data()))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setPedidos(next);
+          setRealtimeReady(true);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'pedidos')
+      );
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      clearDataListeners();
+      unsubSelfStaff?.();
+      unsubSelfStaff = null;
+      unsubAllStaff?.();
+      unsubAllStaff = null;
+
+      setCurrentUser(user);
+      setAuthReady(true);
+      setRealtimeReady(false);
+
+      if (!user) {
+        setIsStaffAuthorized(false);
+        setRoleReady(true);
+        setPedidos([]);
+        setLlamados([]);
+        setEncargados([]);
+        return;
+      }
+
+      if (isOwnerAdminUser(user)) {
+        setIsStaffAuthorized(true);
+        setRoleReady(true);
+        attachManagerDataListeners();
+
+        unsubAllStaff = onSnapshot(
+          collection(db, 'encargados'),
+          (snap) => {
+            const next = snap.docs
+              .map((d) => deserializeEncargado(d.data()))
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            setEncargados(next);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'encargados')
+        );
+        return;
+      }
+
+      setEncargados([]);
+      const email = normalizeEmail(user.email);
+      if (!user.emailVerified || !isValidLowercaseEmail(email)) {
+        setIsStaffAuthorized(false);
+        setRoleReady(true);
+        attachCustomerDataListeners(user.uid);
+        return;
+      }
+
+      setRoleReady(false);
+      unsubSelfStaff = onSnapshot(
+        doc(db, 'encargados', email),
+        (staffSnap) => {
+          const authorized = staffSnap.exists();
+          setIsStaffAuthorized(authorized);
+          setRoleReady(true);
+          if (authorized) {
+            attachManagerDataListeners();
+          } else {
+            attachCustomerDataListeners(user.uid);
+          }
+        },
+        (err) =>
+          handleFirestoreError(err, OperationType.GET, `encargados/${email}`)
+      );
     });
 
     return () => {
-      unsubPedidos?.();
-      unsubLlamados?.();
+      clearDataListeners();
+      unsubSelfStaff?.();
+      unsubAllStaff?.();
       unsubAuth();
     };
   }, []);
@@ -425,6 +526,66 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   const signOutUser = useCallback(async () => {
     await signOutFirebase();
+  }, []);
+
+  const addEncargado = useCallback(
+    async (
+      rawEmail: string,
+      rawNombre: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const email = normalizeEmail(rawEmail);
+      if (!isValidLowercaseEmail(email)) {
+        return {
+          ok: false,
+          error: 'Ingresá un correo válido (ej: nombre@gmail.com).',
+        };
+      }
+      if (email === ADMIN_EMAIL.toLowerCase()) {
+        return {
+          ok: false,
+          error: 'Ese correo ya es el administrador principal.',
+        };
+      }
+      if (encargados.some((e) => e.email === email)) {
+        return {
+          ok: false,
+          error: 'Ese correo ya está autorizado en el equipo.',
+        };
+      }
+      const user = auth.currentUser;
+      if (!user || !isOwnerAdminUser(user)) {
+        return {
+          ok: false,
+          error: `Iniciá sesión como ${ADMIN_EMAIL} para autorizar encargados.`,
+        };
+      }
+
+      const nombre = (rawNombre.trim() || email.split('@')[0]).slice(0, 80);
+      const staffDoc: EncargadoStaff = {
+        email,
+        nombre,
+        addedByUid: user.uid,
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await setDoc(doc(db, 'encargados', email), staffDoc);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `encargados/${email}`);
+      }
+      return { ok: true };
+    },
+    [encargados]
+  );
+
+  const removeEncargado = useCallback(async (rawEmail: string) => {
+    const email = normalizeEmail(rawEmail);
+    if (!email) return;
+    try {
+      await deleteDoc(doc(db, 'encargados', email));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `encargados/${email}`);
+    }
   }, []);
 
   const setThemePreference = useCallback((pref: ThemePreference) => {
@@ -766,9 +927,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const value: RestaurantContextValue = {
     hydrated,
     authReady,
+    roleReady,
     realtimeReady,
     currentUser,
     isAdmin,
+    isOwnerAdmin,
+    encargados,
     config,
     menu,
     combos,
@@ -784,6 +948,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     waiterCooldownUntil,
     signInWithGoogle,
     signOutUser,
+    addEncargado,
+    removeEncargado,
     setThemePreference,
     cycleThemePreference,
     setMenuFilters,

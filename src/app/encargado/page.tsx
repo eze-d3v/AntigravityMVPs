@@ -4,9 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
+  BellRing,
   Bike,
   Check,
   CheckCircle2,
+  Copy,
   LogIn,
   LogOut,
   Settings,
@@ -25,15 +27,19 @@ import { ClientesCrmTab } from '@/components/encargado/ClientesCrmTab';
 import { AuthFallbackNotice } from '@/components/ui/AuthFallbackNotice';
 import { useRestaurant } from '@/context/RestaurantContext';
 import { ADMIN_EMAIL, type SignInResult } from '@/lib/firebase';
-import { formatPrice } from '@/lib/format';
+import { copyToClipboard, formatPrice } from '@/lib/format';
 import {
   playOrderNotificationSound,
   unlockNotificationAudio,
 } from '@/lib/notificationSound';
 import { loadFromStorage, saveToStorage } from '@/lib/storage';
-import type { Pedido } from '@/types/restaurant';
+import type { LlamadoMozo, Pedido } from '@/types/restaurant';
 
 type TabId = 'salon' | 'delivery' | 'stock' | 'clientes';
+
+type LiveToast =
+  | { kind: 'pedido'; pedido: Pedido }
+  | { kind: 'llamado'; llamado: LlamadoMozo };
 
 const SOUND_STORAGE_KEY = 'bo_encargado_sound_v1';
 
@@ -69,27 +75,30 @@ function buildFaviconDataUrl(hasUnread: boolean): string {
 export default function EncargadoPage() {
   const {
     authReady,
+    roleReady,
     realtimeReady,
     currentUser,
     isAdmin,
     pedidos,
+    llamados,
     signInWithGoogle,
     signOutUser,
   } = useRestaurant();
 
   const [tab, setTab] = useState<TabId>('salon');
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [activeToast, setActiveToast] = useState<Pedido | null>(null);
+  const [activeToast, setActiveToast] = useState<LiveToast | null>(null);
   const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(
     null
   );
   const [signingIn, setSigningIn] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const [authFallback, setAuthFallback] = useState<SignInResult | null>(null);
 
   const seenOrderIdsRef = useRef<Set<string> | null>(null);
+  const seenCallIdsRef = useRef<Set<string> | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Hidratar preferencia de sonido
   useEffect(() => {
     setSoundEnabled(loadFromStorage<boolean>(SOUND_STORAGE_KEY, true));
   }, []);
@@ -106,8 +115,8 @@ export default function EncargadoPage() {
     });
   };
 
-  // Contadores de pedidos en estado "nuevo" por pestaña
-  const newSalonCount = useMemo(
+  // Contadores de pedidos en estado "nuevo" y llamados pendientes por pestaña
+  const newSalonOrdersCount = useMemo(
     () =>
       pedidos.filter(
         (p) =>
@@ -116,6 +125,13 @@ export default function EncargadoPage() {
       ).length,
     [pedidos]
   );
+
+  const activeCallsCount = useMemo(
+    () => llamados.filter((l) => !l.resuelto).length,
+    [llamados]
+  );
+
+  const salonBadgeCount = newSalonOrdersCount + activeCallsCount;
 
   const newDeliveryCount = useMemo(
     () =>
@@ -128,21 +144,29 @@ export default function EncargadoPage() {
     [pedidos]
   );
 
-  const totalNewCount = newSalonCount + newDeliveryCount;
+  const totalPendingNotifications = salonBadgeCount + newDeliveryCount;
 
-  // Reiniciar baseline de pedidos vistos si cambia el usuario autenticado
   useEffect(() => {
     if (!isAdmin) {
       seenOrderIdsRef.current = null;
+      seenCallIdsRef.current = null;
       setActiveToast(null);
     }
   }, [isAdmin]);
+
+  const scheduleToastAutoClose = () => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setActiveToast(null);
+    }, 10_000);
+  };
 
   // Detectar llegada en tiempo real de pedidos nuevos
   useEffect(() => {
     if (!isAdmin || !realtimeReady) return;
 
-    // Primera carga del snapshot: registrar existentes sin disparar sonido viejo
     if (seenOrderIdsRef.current === null) {
       seenOrderIdsRef.current = new Set(pedidos.map((p) => p.id));
       return;
@@ -160,21 +184,43 @@ export default function EncargadoPage() {
 
     if (newlyArrived.length > 0) {
       const latest = newlyArrived[0];
-      setActiveToast(latest);
+      setActiveToast({ kind: 'pedido', pedido: latest });
       setHighlightedOrderId(latest.id);
-
       if (soundEnabled) {
         playOrderNotificationSound();
       }
-
-      if (toastTimerRef.current) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      toastTimerRef.current = window.setTimeout(() => {
-        setActiveToast((curr) => (curr?.id === latest.id ? null : curr));
-      }, 10_000);
+      scheduleToastAutoClose();
     }
   }, [isAdmin, realtimeReady, pedidos, soundEnabled]);
+
+  // Detectar llegada en tiempo real de llamados de mozo nuevos
+  useEffect(() => {
+    if (!isAdmin || !realtimeReady) return;
+
+    if (seenCallIdsRef.current === null) {
+      seenCallIdsRef.current = new Set(llamados.map((c) => c.id));
+      return;
+    }
+
+    const newlyArrived: LlamadoMozo[] = [];
+    for (const c of llamados) {
+      if (!seenCallIdsRef.current.has(c.id)) {
+        seenCallIdsRef.current.add(c.id);
+        if (!c.resuelto) {
+          newlyArrived.push(c);
+        }
+      }
+    }
+
+    if (newlyArrived.length > 0) {
+      const latest = newlyArrived[0];
+      setActiveToast({ kind: 'llamado', llamado: latest });
+      if (soundEnabled) {
+        playOrderNotificationSound();
+      }
+      scheduleToastAutoClose();
+    }
+  }, [isAdmin, realtimeReady, llamados, soundEnabled]);
 
   useEffect(() => {
     return () => {
@@ -184,7 +230,6 @@ export default function EncargadoPage() {
     };
   }, []);
 
-  // Limpiar highlight visual después de unos segundos o cuando el pedido deja de ser nuevo
   useEffect(() => {
     if (!highlightedOrderId) return;
     const timer = window.setTimeout(() => {
@@ -197,9 +242,9 @@ export default function EncargadoPage() {
   useEffect(() => {
     const baseTitle = 'Tablero Encargados — Brasa & Oliva';
     document.title =
-      totalNewCount > 0
-        ? `✓ (${totalNewCount}) ${
-            totalNewCount === 1 ? 'Nuevo pedido' : 'Nuevos pedidos'
+      isAdmin && totalPendingNotifications > 0
+        ? `✓ (${totalPendingNotifications}) ${
+            totalPendingNotifications === 1 ? 'Novedad' : 'Novedades'
           } · Encargados`
         : baseTitle;
 
@@ -209,23 +254,29 @@ export default function EncargadoPage() {
       link.rel = 'icon';
       document.head.appendChild(link);
     }
-    link.href = buildFaviconDataUrl(totalNewCount > 0);
+    link.href = buildFaviconDataUrl(isAdmin && totalPendingNotifications > 0);
 
     return () => {
       document.title = 'Brasa & Oliva — Carta Interactiva y Reservas';
     };
-  }, [totalNewCount]);
+  }, [isAdmin, totalPendingNotifications]);
 
-  const handleOpenToastOrder = (pedido: Pedido) => {
-    const targetTab = getOrderTab(pedido);
-    setTab(targetTab);
-    setHighlightedOrderId(pedido.id);
-    setActiveToast(null);
+  const handleOpenToastTarget = (toast: LiveToast) => {
+    if (toast.kind === 'pedido') {
+      const targetTab = getOrderTab(toast.pedido);
+      setTab(targetTab);
+      setHighlightedOrderId(toast.pedido.id);
+      setActiveToast(null);
 
-    window.setTimeout(() => {
-      const el = document.getElementById(`pedido-${pedido.id}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
+      window.setTimeout(() => {
+        const el = document.getElementById(`pedido-${toast.pedido.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 100);
+    } else {
+      setTab('salon');
+      setActiveToast(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleAdminSignIn = async () => {
@@ -243,6 +294,13 @@ export default function EncargadoPage() {
     }
   };
 
+  const handleCopyCurrentEmail = async () => {
+    if (!currentUser?.email) return;
+    await copyToClipboard(currentUser.email);
+    setCopiedEmail(true);
+    window.setTimeout(() => setCopiedEmail(false), 1800);
+  };
+
   const tabs: {
     id: TabId;
     label: string;
@@ -253,7 +311,7 @@ export default function EncargadoPage() {
       id: 'salon',
       label: 'Salón / Mesas',
       icon: Utensils,
-      newCount: newSalonCount,
+      newCount: salonBadgeCount,
     },
     {
       id: 'delivery',
@@ -264,6 +322,8 @@ export default function EncargadoPage() {
     { id: 'stock', label: 'Stock rápido', icon: UtensilsCrossed },
     { id: 'clientes', label: 'Clientes', icon: Users },
   ];
+
+  const checkingAccess = !authReady || !roleReady;
 
   return (
     <div className="min-h-screen bg-bg pb-16">
@@ -278,7 +338,7 @@ export default function EncargadoPage() {
                 onClick={toggleSound}
                 title={
                   soundEnabled
-                    ? 'Sonido de nuevos pedidos activado (tocar para silenciar)'
+                    ? 'Sonido de alertas activado (tocar para silenciar)'
                     : 'Sonido silenciado (tocar para activar)'
                 }
                 aria-label={
@@ -311,8 +371,8 @@ export default function EncargadoPage() {
         }
       />
 
-      {/* Toast flotante con tick cuando entra un pedido nuevo */}
-      {activeToast && (
+      {/* Toast flotante con tick cuando entra un pedido o llamado nuevo */}
+      {isAdmin && activeToast && (
         <div
           role="status"
           aria-live="polite"
@@ -321,13 +381,19 @@ export default function EncargadoPage() {
           <div className="rounded-3xl border-2 border-accent bg-surface p-4 shadow-elevated ring-4 ring-accent/15">
             <div className="flex items-start gap-3">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-olive text-white shadow-sm">
-                <CheckCircle2 className="h-6 w-6" />
+                {activeToast.kind === 'pedido' ? (
+                  <CheckCircle2 className="h-6 w-6" />
+                ) : (
+                  <BellRing className="h-5 w-5" />
+                )}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-olive">
                     <Check className="h-3.5 w-3.5 stroke-[3]" />
-                    Nuevo pedido recibido
+                    {activeToast.kind === 'pedido'
+                      ? 'Nuevo pedido recibido'
+                      : 'Llamado en salón'}
                   </span>
                   <button
                     type="button"
@@ -338,28 +404,50 @@ export default function EncargadoPage() {
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <p className="mt-0.5 truncate text-sm font-bold text-ink">
-                  {activeToast.codigo} · {getOrderDestinationLabel(activeToast)}
-                  {activeToast.clienteNombre
-                    ? ` · ${activeToast.clienteNombre}`
-                    : ''}
-                </p>
-                <p className="mt-0.5 text-xs text-muted">
-                  {activeToast.items.reduce((acc, i) => acc + i.cantidad, 0)}{' '}
-                  ítems ·{' '}
-                  <strong className="text-ink">
-                    {formatPrice(activeToast.total)}
-                  </strong>
-                </p>
+
+                {activeToast.kind === 'pedido' ? (
+                  <>
+                    <p className="mt-0.5 truncate text-sm font-bold text-ink">
+                      {activeToast.pedido.codigo} ·{' '}
+                      {getOrderDestinationLabel(activeToast.pedido)}
+                      {activeToast.pedido.clienteNombre
+                        ? ` · ${activeToast.pedido.clienteNombre}`
+                        : ''}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {activeToast.pedido.items.reduce(
+                        (acc, i) => acc + i.cantidad,
+                        0
+                      )}{' '}
+                      ítems ·{' '}
+                      <strong className="text-ink">
+                        {formatPrice(activeToast.pedido.total)}
+                      </strong>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-0.5 truncate text-sm font-bold text-ink">
+                      {activeToast.llamado.mesaId === 'BARRA'
+                        ? 'Barra'
+                        : `Mesa ${activeToast.llamado.mesaId}`}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {activeToast.llamado.motivo}
+                    </p>
+                  </>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => handleOpenToastOrder(activeToast)}
+                  onClick={() => handleOpenToastTarget(activeToast)}
                   className="mt-3 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-white transition hover:bg-accent-hover"
                 >
                   Ir a{' '}
-                  {getOrderTab(activeToast) === 'salon'
-                    ? 'Salón / Mesas'
-                    : 'Delivery / Retiros'}
+                  {activeToast.kind === 'pedido' &&
+                  getOrderTab(activeToast.pedido) === 'delivery'
+                    ? 'Delivery / Retiros'
+                    : 'Salón / Mesas'}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -382,7 +470,7 @@ export default function EncargadoPage() {
             {isAdmin && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-olive/30 bg-olive-soft px-3 py-1 text-xs font-bold text-olive">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-olive" />
-                En vivo
+                En vivo · {currentUser?.email}
               </span>
             )}
             <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-accent">
@@ -391,9 +479,12 @@ export default function EncargadoPage() {
           </div>
         </div>
 
-        {/* Estado de autenticación del Encargado para recibir pedidos en tiempo real */}
-        {authReady && !isAdmin && (
-          <div className="mb-6 rounded-3xl border border-accent/40 bg-surface p-5 shadow-soft">
+        {checkingAccess ? (
+          <div className="rounded-3xl border border-border bg-surface p-10 text-center text-sm text-muted">
+            Verificando acceso al tablero en tiempo real...
+          </div>
+        ) : !isAdmin ? (
+          <div className="rounded-3xl border border-accent/40 bg-surface p-6 shadow-soft">
             {!currentUser ? (
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -401,8 +492,8 @@ export default function EncargadoPage() {
                     Activar recepción de pedidos en tiempo real
                   </h2>
                   <p className="mt-1 text-sm text-muted">
-                    Iniciá sesión con la cuenta del local para recibir pedidos y
-                    alertas al instante desde cualquier dispositivo.
+                    Iniciá sesión con una cuenta de encargado autorizada para
+                    ver y atender pedidos y llamados al instante.
                   </p>
                 </div>
                 <button
@@ -416,30 +507,62 @@ export default function EncargadoPage() {
                 </button>
               </div>
             ) : (
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-4">
                 <div className="flex items-start gap-3">
-                  <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+                  <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-amber-500" />
                   <div>
-                    <h2 className="text-sm font-bold text-ink">
-                      Sesión iniciada como {currentUser.email}
+                    <h2 className="font-serif text-xl font-semibold text-ink">
+                      Este correo todavía no está autorizado como Encargado
                     </h2>
-                    <p className="mt-0.5 text-xs text-muted">
-                      El tablero de encargados está habilitado para{' '}
-                      <strong className="text-ink">{ADMIN_EMAIL}</strong>.
+                    <p className="mt-1 text-sm text-muted">
+                      Iniciaste sesión como{' '}
+                      <strong className="text-ink">{currentUser.email}</strong>.
+                      Para atender llamados y pedidos con esta cuenta, agregala
+                      desde <strong className="text-ink">Admin → Equipo</strong>{' '}
+                      (con la cuenta principal{' '}
+                      <strong className="text-ink">{ADMIN_EMAIL}</strong>) y
+                      este tablero se habilitará solo al instante.
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await signOutUser();
-                    await handleAdminSignIn();
-                  }}
-                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-border bg-elevated px-4 text-xs font-semibold text-ink hover:bg-surface"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Cambiar de cuenta
-                </button>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleCopyCurrentEmail}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-border bg-elevated px-4 text-xs font-semibold text-ink hover:bg-bg"
+                  >
+                    {copiedEmail ? (
+                      <>
+                        <Check className="h-4 w-4 text-olive" /> Correo copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" /> Copiar {currentUser.email}
+                      </>
+                    )}
+                  </button>
+
+                  <Link
+                    href="/admin#equipo"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-2xl bg-olive px-4 text-xs font-semibold text-white hover:opacity-95"
+                  >
+                    <Users className="h-4 w-4" />
+                    Ir a Admin → Autorizar encargados
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOutUser();
+                      await handleAdminSignIn();
+                    }}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-elevated"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Cambiar de cuenta
+                  </button>
+                </div>
               </div>
             )}
 
@@ -452,65 +575,67 @@ export default function EncargadoPage() {
               </div>
             )}
           </div>
-        )}
-
-        {/* Pestañas con tick de notificación para pedidos en estado "Nuevo" */}
-        <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            const hasNew = (t.newCount ?? 0) > 0;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  unlockNotificationAudio();
-                  setTab(t.id);
-                }}
-                className={`relative inline-flex h-12 shrink-0 items-center gap-2 rounded-2xl border px-4 text-sm font-semibold transition ${
-                  active
-                    ? 'border-ink bg-ink text-bg shadow-sm'
-                    : hasNew
-                    ? 'border-accent bg-accent-soft/60 text-ink ring-2 ring-accent/20 hover:bg-accent-soft'
-                    : 'border-border bg-surface text-ink hover:bg-elevated'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{t.label}</span>
-
-                {hasNew && (
-                  <span
-                    title={`${t.newCount} ${
-                      t.newCount === 1
-                        ? 'pedido nuevo sin tomar'
-                        : 'pedidos nuevos sin tomar'
+        ) : (
+          <>
+            {/* Pestañas con tick de notificación para pedidos "Nuevo" y llamados pendientes */}
+            <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1">
+              {tabs.map((t) => {
+                const Icon = t.icon;
+                const active = tab === t.id;
+                const hasNew = (t.newCount ?? 0) > 0;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      unlockNotificationAudio();
+                      setTab(t.id);
+                    }}
+                    className={`relative inline-flex h-12 shrink-0 items-center gap-2 rounded-2xl border px-4 text-sm font-semibold transition ${
+                      active
+                        ? 'border-ink bg-ink text-bg shadow-sm'
+                        : hasNew
+                        ? 'border-accent bg-accent-soft/60 text-ink ring-2 ring-accent/20 hover:bg-accent-soft'
+                        : 'border-border bg-surface text-ink hover:bg-elevated'
                     }`}
-                    className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-xs font-extrabold text-white shadow-sm animate-pulse"
                   >
-                    <Check className="h-3.5 w-3.5 stroke-[3]" />
-                    {t.newCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                    <Icon className="h-4 w-4" />
+                    <span>{t.label}</span>
 
-        {tab === 'salon' && (
-          <PedidosTab
-            scope="salon"
-            highlightedOrderId={highlightedOrderId}
-          />
+                    {hasNew && (
+                      <span
+                        title={`${t.newCount} ${
+                          t.newCount === 1
+                            ? 'pendiente nuevo'
+                            : 'pendientes nuevos'
+                        }`}
+                        className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-xs font-extrabold text-white shadow-sm animate-pulse"
+                      >
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                        {t.newCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {tab === 'salon' && (
+              <PedidosTab
+                scope="salon"
+                highlightedOrderId={highlightedOrderId}
+              />
+            )}
+            {tab === 'delivery' && (
+              <PedidosTab
+                scope="externos"
+                highlightedOrderId={highlightedOrderId}
+              />
+            )}
+            {tab === 'stock' && <MenuExpressTab />}
+            {tab === 'clientes' && <ClientesCrmTab />}
+          </>
         )}
-        {tab === 'delivery' && (
-          <PedidosTab
-            scope="externos"
-            highlightedOrderId={highlightedOrderId}
-          />
-        )}
-        {tab === 'stock' && <MenuExpressTab />}
-        {tab === 'clientes' && <ClientesCrmTab />}
       </main>
     </div>
   );

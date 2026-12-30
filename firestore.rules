@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection pedidos (ID: {pedidoId}, string <= 64):
+// - Collection pedidos (ID: {pedidoId}, string 1..64):
 //   id: string (required, immutable, == pedidoId, 1..64)
 //   codigo: string (required, immutable, 4..20)
 //   customerUid: string (required, immutable, == request.auth.uid on create, 1..128)
@@ -12,35 +12,44 @@ rules_version = '2';
 //   clienteTelefono: string (required, immutable, 0..40)
 //   direccionEnvio: string (required, immutable, 0..240)
 //   notas: string (required, immutable, 0..500)
-//   items: list<map> (required, immutable, 1..15 items; each item validated for keys, types, and bounds)
+//   items: list<map> (required, immutable, 1..15 items; every element validated for keys, types, and bounds)
 //   subtotal: number (required, immutable, 0..50000000)
 //   costoEnvio: number (required, immutable, 0..5000000)
 //   total: number (required, immutable, == subtotal + costoEnvio, 0..55000000)
 //   metodoPago: string (required, immutable, in ['efectivo', 'tarjeta', 'transferencia'])
 //   requiereFactura: bool (required, immutable)
 //   transferenciaConfirmada: bool (required, immutable)
-//   estado: string (required, mutable by admin only, 'nuevo' on create, in ['nuevo', 'en_preparacion', 'listo', 'entregado', 'cerrado'])
+//   estado: string (required, mutable by authorized encargado/owner only, 'nuevo' on create)
 //   createdAt: string (required, immutable, ISO-8601 UTC timestamp, 20..35)
 //
-// - Collection llamados (ID: {llamadoId}, string <= 64):
+// - Collection llamados (ID: {llamadoId}, string 1..64):
 //   id: string (required, immutable, == llamadoId, 1..64)
 //   customerUid: string (required, immutable, == request.auth.uid on create, 1..128)
 //   mesaId: string (required, immutable, 1..32)
 //   motivo: string (required, immutable, 1..240)
-//   resuelto: bool (required, mutable by admin only, false on create)
+//   resuelto: bool (required, mutable by authorized encargado/owner only, false on create)
+//   createdAt: string (required, immutable, ISO-8601 UTC timestamp, 20..35)
+//
+// - Collection encargados (ID: {email}, lowercase email 5..254):
+//   email: string (required, immutable, == email doc ID, 5..254)
+//   nombre: string (required, mutable by owner admin only, 1..80)
+//   addedByUid: string (required, immutable, == request.auth.uid on create, 1..128)
 //   createdAt: string (required, immutable, ISO-8601 UTC timestamp, 20..35)
 //
 // Access Matrix:
+// - /encargados/{email}:
+//   get: isOwnerAdmin() or signed-in caller reading only their own verified email doc (request.auth.token.email == email)
+//   list, create, update, delete: isOwnerAdmin() only (multi-manager role granting explicitly requested by user)
 // - /pedidos/{pedidoId}:
-//   get, list: owner (resource.data.customerUid == request.auth.uid) or bootstrapped restaurant admin (isAdmin())
+//   get, list: owner (resource.data.customerUid == request.auth.uid) or isAuthorizedEncargado()
 //   create: any authenticated user binding customerUid == request.auth.uid and estado == 'nuevo'
-//   update: isAdmin() only -> mutable field: ['estado']
-//   delete: isAdmin() only
+//   update: isAuthorizedEncargado() only -> mutable field: ['estado']
+//   delete: isOwnerAdmin() only
 // - /llamados/{llamadoId}:
-//   get, list: owner (resource.data.customerUid == request.auth.uid) or bootstrapped restaurant admin (isAdmin())
+//   get, list: owner (resource.data.customerUid == request.auth.uid) or isAuthorizedEncargado()
 //   create: any authenticated user binding customerUid == request.auth.uid and resuelto == false
-//   update: isAdmin() only -> mutable field: ['resuelto']
-//   delete: isAdmin() only
+//   update: isAuthorizedEncargado() only -> mutable field: ['resuelto']
+//   delete: isOwnerAdmin() only
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -48,10 +57,27 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isLowercaseValidEmail(em) {
+      return em is string
+        && em.size() >= 5
+        && em.size() <= 254
+        && em.matches("^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$");
+    }
+
+    function isOwnerAdmin() {
       return isAuthenticated()
-        && request.auth.token.email == 'santiagoezequiel2904@gmail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.get('email', '') == 'santiagoezequiel2904@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function isAuthorizedEncargado() {
+      return isOwnerAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.get('email_verified', false) == true
+          && isLowercaseValidEmail(request.auth.token.get('email', ''))
+          && exists(/databases/$(database)/documents/encargados/$(request.auth.token.email))
+        );
     }
 
     function hasRequiredFields(fields) {
@@ -70,7 +96,20 @@ service cloud.firestore {
       return ts is string
         && ts.size() >= 20
         && ts.size() <= 35
-        && ts.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[.]\\d{3}Z$");
+        && ts.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d[.]\\d{3}Z$");
+    }
+
+    function isValidEncargado(data) {
+      return hasRequiredFields(['email', 'nombre', 'addedByUid', 'createdAt'])
+        && hasOnlyAllowedFields(['email', 'nombre', 'addedByUid', 'createdAt'])
+        && isLowercaseValidEmail(data.email)
+        && data.nombre is string
+        && data.nombre.size() >= 1
+        && data.nombre.size() <= 80
+        && data.addedByUid is string
+        && data.addedByUid.size() >= 1
+        && data.addedByUid.size() <= 128
+        && isValidIsoTimestamp(data.createdAt);
     }
 
     function isValidPedidoItem(item) {
@@ -193,15 +232,34 @@ service cloud.firestore {
         && isValidIsoTimestamp(data.createdAt);
     }
 
+    match /encargados/{email} {
+      allow get: if isOwnerAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.get('email_verified', false) == true
+          && request.auth.token.get('email', '') == email
+        );
+      allow list: if isOwnerAdmin();
+      allow create: if isOwnerAdmin()
+        && request.resource.data.email == email
+        && request.resource.data.addedByUid == request.auth.uid
+        && isValidEncargado(request.resource.data);
+      allow update: if isOwnerAdmin()
+        && request.resource.data.email == email
+        && isValidEncargado(request.resource.data)
+        && areImmutableFieldsUnchanged(['email', 'addedByUid', 'createdAt']);
+      allow delete: if isOwnerAdmin();
+    }
+
     match /pedidos/{pedidoId} {
       allow get, list: if isAuthenticated()
-        && (isAdmin() || resource.data.customerUid == request.auth.uid);
+        && (isAuthorizedEncargado() || resource.data.customerUid == request.auth.uid);
       allow create: if isAuthenticated()
         && request.resource.data.id == pedidoId
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.estado == 'nuevo'
         && isValidPedido(request.resource.data);
-      allow update: if isAdmin()
+      allow update: if isAuthorizedEncargado()
         && isValidPedido(request.resource.data)
         && areImmutableFieldsUnchanged([
           'id', 'codigo', 'customerUid', 'tipoEntrega', 'mesaId', 'horaExacta',
@@ -209,23 +267,23 @@ service cloud.firestore {
           'subtotal', 'costoEnvio', 'total', 'metodoPago', 'requiereFactura',
           'transferenciaConfirmada', 'createdAt'
         ]);
-      allow delete: if isAdmin();
+      allow delete: if isOwnerAdmin();
     }
 
     match /llamados/{llamadoId} {
       allow get, list: if isAuthenticated()
-        && (isAdmin() || resource.data.customerUid == request.auth.uid);
+        && (isAuthorizedEncargado() || resource.data.customerUid == request.auth.uid);
       allow create: if isAuthenticated()
         && request.resource.data.id == llamadoId
         && request.resource.data.customerUid == request.auth.uid
         && request.resource.data.resuelto == false
         && isValidLlamado(request.resource.data);
-      allow update: if isAdmin()
+      allow update: if isAuthorizedEncargado()
         && isValidLlamado(request.resource.data)
         && areImmutableFieldsUnchanged([
           'id', 'customerUid', 'mesaId', 'motivo', 'createdAt'
         ]);
-      allow delete: if isAdmin();
+      allow delete: if isOwnerAdmin();
     }
   }
 }

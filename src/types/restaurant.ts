@@ -108,6 +108,13 @@ export interface LlamadoMozo {
   resuelto: boolean;
 }
 
+export interface EncargadoStaff {
+  email: string;
+  nombre: string;
+  addedByUid: string;
+  createdAt: string;
+}
+
 export interface CartItem {
   itemId: string;
   nombre: string;

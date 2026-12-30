@@ -17,6 +17,7 @@ import {
 import { useRestaurant } from '@/context/RestaurantContext';
 import { Navbar } from '@/components/layout/Navbar';
 import { QrGeneratorSection } from '@/components/admin/QrGeneratorSection';
+import { EncargadosTeamSection } from '@/components/admin/EncargadosTeamSection';
 import type { RestaurantConfig } from '@/types/restaurant';
 
 export default function AdminPage() {
@@ -70,13 +71,15 @@ export default function AdminPage() {
               Administración Central
             </h1>
             <p className="text-sm text-muted">
-              Fase 3 · Horarios, tema automático, transferencia, WhatsApp, bot FAQ y zonas QR.
+              Fase 3 · Equipo de encargados, horarios, tema automático, transferencia, WhatsApp, bot FAQ y zonas QR.
             </p>
           </div>
           <span className="rounded-full bg-olive-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-olive">
             Fase 3
           </span>
         </div>
+
+        <EncargadosTeamSection />
 
         <form onSubmit={handleSave} className="space-y-6 print:hidden">
           {/* General & WhatsApp */}

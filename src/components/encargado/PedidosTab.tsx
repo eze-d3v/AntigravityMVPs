@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BellRing,
   Check,
   CheckCircle2,
@@ -56,6 +57,8 @@ interface PedidosTabProps {
 export function PedidosTab({ scope, highlightedOrderId }: PedidosTabProps) {
   const { pedidos, llamados, updatePedidoEstado, resolveLlamado } =
     useRestaurant();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const activeCalls = useMemo(
     () => (scope === 'salon' ? llamados.filter((l) => !l.resuelto) : []),
@@ -75,8 +78,51 @@ export function PedidosTab({ scope, highlightedOrderId }: PedidosTabProps) {
     });
   }, [pedidos, scope]);
 
+  const handleResolveCall = async (callId: string) => {
+    if (busyId) return;
+    setBusyId(callId);
+    setActionError(null);
+    try {
+      await resolveLlamado(callId);
+    } catch {
+      setActionError(
+        'No se pudo marcar el llamado como atendido. Verificá que tu correo esté autorizado en Admin → Equipo de Encargados.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUpdateOrderState = async (
+    pedidoId: string,
+    next: EstadoPedido
+  ) => {
+    if (busyId) return;
+    setBusyId(pedidoId);
+    setActionError(null);
+    try {
+      await updatePedidoEstado(pedidoId, next);
+    } catch {
+      setActionError(
+        'No se pudo actualizar el estado del pedido. Verificá que tu correo esté autorizado en Admin → Equipo de Encargados.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs text-red-700 dark:text-red-300"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
       {/* Llamados de mozo en vivo (solo en pestaña Salón / Mesas) */}
       {activeCalls.length > 0 && (
         <div className="space-y-2.5 rounded-3xl border border-accent/40 bg-accent-soft p-4">
@@ -101,13 +147,14 @@ export function PedidosTab({ scope, highlightedOrderId }: PedidosTabProps) {
                 </div>
                 <button
                   type="button"
+                  disabled={busyId === call.id}
                   onClick={() => {
-                    void resolveLlamado(call.id);
+                    void handleResolveCall(call.id);
                   }}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-olive px-3.5 text-xs font-semibold text-white"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-olive px-3.5 text-xs font-semibold text-white transition hover:opacity-95 disabled:opacity-60"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  Atendido
+                  {busyId === call.id ? 'Guardando...' : 'Atendido'}
                 </button>
               </div>
             ))}
@@ -235,12 +282,13 @@ export function PedidosTab({ scope, highlightedOrderId }: PedidosTabProps) {
                   {meta.next && (
                     <button
                       type="button"
+                      disabled={busyId === pedido.id}
                       onClick={() => {
-                        void updatePedidoEstado(pedido.id, meta.next!);
+                        void handleUpdateOrderState(pedido.id, meta.next!);
                       }}
-                      className="h-10 rounded-xl bg-accent px-4 text-xs font-semibold text-white transition hover:bg-accent-hover"
+                      className="h-10 rounded-xl bg-accent px-4 text-xs font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
                     >
-                      {meta.nextLabel}
+                      {busyId === pedido.id ? 'Guardando...' : meta.nextLabel}
                     </button>
                   )}
                 </div>
