@@ -5,6 +5,7 @@ export const STORAGE_KEYS = {
   menu: 'bo_menu_v1',
   combos: 'bo_combos_v1',
   pedidos: 'bo_pedidos_v1',
+  mesas: 'bo_mesas_v1',
   clientes: 'bo_clientes_v1',
   llamados: 'bo_llamados_v1',
   cart: 'bo_cart_v1',
@@ -105,6 +106,24 @@ export function loadCheckoutDraft(fallback: CheckoutDraft): CheckoutDraft {
       typeof saved.direccionEnvio === 'string'
         ? saved.direccionEnvio
         : fallback.direccionEnvio,
+    direccionReferencia:
+      typeof saved.direccionReferencia === 'string'
+        ? saved.direccionReferencia
+        : fallback.direccionReferencia,
+    direccionLat:
+      typeof saved.direccionLat === 'number' &&
+      Number.isFinite(saved.direccionLat)
+        ? saved.direccionLat
+        : undefined,
+    direccionLng:
+      typeof saved.direccionLng === 'number' &&
+      Number.isFinite(saved.direccionLng)
+        ? saved.direccionLng
+        : undefined,
+    direccionMapsUrl:
+      typeof saved.direccionMapsUrl === 'string'
+        ? saved.direccionMapsUrl
+        : undefined,
     notas: typeof saved.notas === 'string' ? saved.notas : fallback.notas,
     scheduledDate:
       typeof saved.scheduledDate === 'string'
@@ -114,18 +133,16 @@ export function loadCheckoutDraft(fallback: CheckoutDraft): CheckoutDraft {
       typeof saved.scheduledSlot === 'string'
         ? saved.scheduledSlot
         : fallback.scheduledSlot,
-    metodoPago:
-      saved.metodoPago === 'efectivo' ||
-      saved.metodoPago === 'tarjeta' ||
-      saved.metodoPago === 'transferencia'
-        ? saved.metodoPago
-        : fallback.metodoPago,
+    metodoPago: 'transferencia',
     transferenciaConfirmada: Boolean(saved.transferenciaConfirmada),
   };
 }
 
 export function saveCheckoutDraft(draft: CheckoutDraft): void {
-  saveToStorage(STORAGE_KEYS.checkoutDraft, draft);
+  saveToStorage(STORAGE_KEYS.checkoutDraft, {
+    ...draft,
+    metodoPago: 'transferencia',
+  });
 }
 
 export function clearCheckoutDraft(): void {

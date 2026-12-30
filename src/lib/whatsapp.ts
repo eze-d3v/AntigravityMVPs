@@ -9,8 +9,17 @@ import type {
   RestaurantConfig,
   TipoEntrega,
 } from '@/types/restaurant';
-import { formatIsoDateDisplay } from './checkout';
+import {
+  formatIsoDateDisplay,
+  getSafeTransferDetails,
+  isRemoteOrAdvanceOrder,
+  normalizePaymentMethodForContext,
+} from './checkout';
 import { formatPrice } from './format';
+import {
+  buildGoogleMapsAddressUrl,
+  buildGoogleMapsPinUrl,
+} from './maps';
 
 export function buildWhatsAppUrl(phone: string, text: string): string {
   const cleanPhone = phone.replace(/[^\d]/g, '');
@@ -55,6 +64,10 @@ export interface PedidoWhatsAppPayload {
   clienteNombre?: string;
   clienteTelefono?: string;
   direccionEnvio?: string;
+  direccionReferencia?: string;
+  direccionLat?: number;
+  direccionLng?: number;
+  direccionMapsUrl?: string;
   notas?: string;
   items: PedidoItem[];
   subtotal: number;
@@ -102,12 +115,21 @@ export function formatPedidoWhatsApp(
     order.orderMode === 'bar_qr' ||
     order.tipoEntrega === 'mesa' ||
     order.tipoEntrega === 'barra';
+  const isRemote = isRemoteOrAdvanceOrder(order);
+  const resolvedMethod = normalizePaymentMethodForContext(
+    order.metodoPago,
+    order
+  );
 
   const lines = [
     `*Nuevo Pedido — ${config.nombre}*`,
     `━━━━━━━━━━━━━━━━`,
     `• Modalidad: ${modeLabel}`,
   ];
+
+  if (isRemote) {
+    lines.push('• Condición: Encargo con pago exclusivo por transferencia previa');
+  }
 
   if (!isQrInVenue) {
     if (order.scheduledDate && order.scheduledSlot) {
@@ -124,7 +146,19 @@ export function formatPedidoWhatsApp(
       lines.push(`• Teléfono/WhatsApp: ${order.clienteTelefono.trim()}`);
     }
     if (isDelivery && order.direccionEnvio?.trim()) {
-      lines.push(`• Dirección: ${order.direccionEnvio.trim()}`);
+      const refText = order.direccionReferencia?.trim()
+        ? ` (${order.direccionReferencia.trim()})`
+        : '';
+      lines.push(`• Dirección: ${order.direccionEnvio.trim()}${refText}`);
+      const hasPin =
+        typeof order.direccionLat === 'number' &&
+        typeof order.direccionLng === 'number';
+      const mapsLink =
+        order.direccionMapsUrl?.trim() ||
+        (hasPin
+          ? buildGoogleMapsPinUrl(order.direccionLat!, order.direccionLng!)
+          : buildGoogleMapsAddressUrl(order.direccionEnvio));
+      lines.push(`• Google Maps: ${mapsLink}`);
     }
   }
 
@@ -139,33 +173,35 @@ export function formatPedidoWhatsApp(
   }
 
   lines.push('', `• Subtotal: ${formatPrice(order.subtotal)}`);
-  if (isDelivery) {
-    lines.push(
-      `• Envío: ${
-        order.costoEnvio === 0 ? 'GRATIS' : formatPrice(order.costoEnvio)
-      }`
-    );
+  if (isDelivery && order.costoEnvio > 0) {
+    lines.push(`• Envío: ${formatPrice(order.costoEnvio)}`);
   }
   if (order.recargoEnvio && order.recargoEnvio > 0) {
     lines.push(`• Recargo: ${formatPrice(order.recargoEnvio)}`);
   }
   lines.push(`*• Total estimado: ${formatPrice(order.total)}*`);
-  lines.push(`• Medio de pago: ${PAGO_LABEL[order.metodoPago]}`);
+  lines.push(
+    `• Medio de pago: ${
+      isRemote ? 'Transferencia bancaria previa' : PAGO_LABEL[resolvedMethod]
+    }`
+  );
 
-  if (order.metodoPago === 'transferencia') {
+  if (isRemote || resolvedMethod === 'transferencia') {
+    const transfer = getSafeTransferDetails(config);
     const confirmed =
       order.transferenciaConfirmada ||
       order.paymentStatus === 'transfer_confirmed';
     lines.push(
       '',
       `*Pago por transferencia previa:*`,
-      `Alias: ${config.transferencia.alias}`,
-      `CBU: ${config.transferencia.cbu}`,
-      `Titular: ${config.transferencia.titular}`,
+      `Alias: ${transfer.alias}`,
+      `CBU/CVU: ${transfer.cbu}`,
+      `Titular: ${transfer.titular}`,
+      `Banco: ${transfer.banco}`,
       `Estado: ${
         confirmed
-          ? 'Confirmado — adjunto comprobante antes de comenzar la preparación.'
-          : 'Pendiente — confirmame disponibilidad para transferir y enviar comprobante.'
+          ? 'Confirmado — adjunto comprobante por WhatsApp antes de comenzar la preparación.'
+          : 'Pendiente de confirmación de comprobante antes de preparar.'
       }`
     );
   }

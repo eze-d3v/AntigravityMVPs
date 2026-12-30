@@ -91,9 +91,13 @@ export interface ComboOffer {
 
 export interface Mesa {
   id: string;
+  /** Código usado en la URL del QR: `/?mesa=<numero>` */
+  numero: string;
+  /** Nombre visible en la tarjeta y en la cabecera de la mesa (ej: "Mesa 1", "Patio 2") */
   etiqueta: string;
   capacidad: number;
   zona: ReservaZona;
+  activa: boolean;
 }
 
 export interface QrContext {
@@ -140,6 +144,9 @@ export type TipoEntrega =
 
 export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
 
+/** Pedidos remotos o por encargo aceptan exclusivamente transferencia bancaria previa */
+export type RemoteMetodoPago = 'transferencia';
+
 export type EstadoPedido =
   | 'nuevo'
   | 'en_preparacion'
@@ -167,6 +174,10 @@ export interface Pedido {
   clienteNombre?: string;
   clienteTelefono?: string;
   direccionEnvio?: string;
+  direccionReferencia?: string;
+  direccionLat?: number;
+  direccionLng?: number;
+  direccionMapsUrl?: string;
   notas?: string;
   items: PedidoItem[];
   subtotal: number;
@@ -186,10 +197,14 @@ export interface CheckoutDraft {
   clienteNombre: string;
   clienteTelefono: string;
   direccionEnvio: string;
+  direccionReferencia?: string;
+  direccionLat?: number;
+  direccionLng?: number;
+  direccionMapsUrl?: string;
   notas: string;
   scheduledDate: string;
   scheduledSlot: string;
-  metodoPago: MetodoPago;
+  metodoPago: RemoteMetodoPago;
   transferenciaConfirmada: boolean;
 }
 
@@ -260,6 +275,8 @@ export interface RestaurantConfig {
   descripcionCorta: string;
   historia: string;
   direccion: string;
+  /** Coordenadas centrales del local para Google Maps (fallback por defecto) */
+  ubicacion?: { lat: number; lng: number };
   /** Número internacional sin + ni espacios. Ej: 5491155550199 */
   whatsappNumero: string;
   /** Enlace directo para dejar reseñas en Google */

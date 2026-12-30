@@ -1,4 +1,11 @@
-import type { RestaurantConfig } from '@/types/restaurant';
+import { DEFAULT_CONFIG } from '@/data/config';
+import type {
+  DatosTransferencia,
+  MetodoPago,
+  OrderMode,
+  RestaurantConfig,
+  TipoEntrega,
+} from '@/types/restaurant';
 
 // ============================================================================
 // VALIDACIONES DE CHECKOUT (Puras, reutilizables en drawer y modal guiado)
@@ -271,4 +278,69 @@ export function generateAvailableSlots(
   });
 
   return { isOpenDay, prepMarginMin, intervalMin, slots };
+}
+
+// ============================================================================
+// REGLA DE MEDIOS DE PAGO SEGÚN CONTEXTO
+// Pedidos remotos o por encargo (delivery, pickup o programados) aceptan
+// EXCLUSIVAMENTE transferencia bancaria previa.
+// ============================================================================
+
+export interface PaymentContextInput {
+  orderMode?: OrderMode;
+  tipoEntrega?: TipoEntrega;
+  scheduledDate?: string;
+  scheduledSlot?: string;
+}
+
+export function isRemoteOrAdvanceOrder(ctx: PaymentContextInput): boolean {
+  if (ctx.orderMode === 'delivery' || ctx.orderMode === 'pickup') return true;
+  if (
+    ctx.tipoEntrega === 'delivery' ||
+    ctx.tipoEntrega === 'retiro' ||
+    ctx.tipoEntrega === 'comer_en_local'
+  ) {
+    return true;
+  }
+  if (Boolean(ctx.scheduledDate?.trim() || ctx.scheduledSlot?.trim())) {
+    return true;
+  }
+  return false;
+}
+
+export function getAllowedPaymentMethods(ctx: PaymentContextInput): MetodoPago[] {
+  if (isRemoteOrAdvanceOrder(ctx)) {
+    return ['transferencia'];
+  }
+  return ['efectivo', 'tarjeta', 'transferencia'];
+}
+
+export function normalizePaymentMethodForContext(
+  method: MetodoPago | undefined,
+  ctx: PaymentContextInput
+): MetodoPago {
+  if (isRemoteOrAdvanceOrder(ctx)) {
+    return 'transferencia';
+  }
+  if (
+    method === 'efectivo' ||
+    method === 'tarjeta' ||
+    method === 'transferencia'
+  ) {
+    return method;
+  }
+  return 'efectivo';
+}
+
+export function getSafeTransferDetails(
+  config: RestaurantConfig
+): DatosTransferencia {
+  const fb = DEFAULT_CONFIG.transferencia;
+  const raw = config.transferencia;
+  return {
+    alias: raw?.alias?.trim() || fb.alias,
+    cbu: raw?.cbu?.trim() || fb.cbu,
+    titular: raw?.titular?.trim() || fb.titular,
+    banco: raw?.banco?.trim() || fb.banco,
+  };
 }

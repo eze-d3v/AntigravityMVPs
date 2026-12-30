@@ -16,6 +16,7 @@ import {
 import { useRestaurant } from '@/context/RestaurantContext';
 import {
   getAvailableDates,
+  getSafeTransferDetails,
   sanitizeNameInput,
   sanitizePhoneInput,
   validateCustomerName,
@@ -26,12 +27,8 @@ import { copyToClipboard, formatPrice } from '@/lib/format';
 import { buildWhatsAppUrl, formatPedidoWhatsApp } from '@/lib/whatsapp';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { CartItemRow } from './CartItemRow';
-import type {
-  MetodoPago,
-  OrderMode,
-  QrContext,
-  TipoEntrega,
-} from '@/types/restaurant';
+import { DeliveryLocationPicker } from './DeliveryLocationPicker';
+import type { OrderMode, QrContext, TipoEntrega } from '@/types/restaurant';
 
 interface CartOrderDrawerProps {
   open: boolean;
@@ -95,6 +92,13 @@ export function CartOrderDrawer({
   const phoneRef = useRef<HTMLInputElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+  const transferConfirmRef = useRef<HTMLInputElement>(null);
+
+  const transferDetails = useMemo(
+    () => getSafeTransferDetails(config),
+    [config]
+  );
+  const transferConfirmed = Boolean(checkoutDraft.transferenciaConfirmada);
 
   const dateOptions = useMemo(() => getAvailableDates(config), [config]);
   const selectedDate = dateOptions.some((d) => d.iso === checkoutDraft.scheduledDate)
@@ -148,13 +152,10 @@ export function CartOrderDrawer({
     (!nameValidation.valid ||
       !phoneValidation.valid ||
       (externalMode === 'delivery' && !addressValidation.valid) ||
-      !slotValid);
+      !slotValid ||
+      !transferConfirmed);
 
-  const costoEnvio = useMemo(() => {
-    if (isInVenue || externalMode !== 'delivery' || cartSubtotal <= 0) return 0;
-    if (cartSubtotal >= config.delivery.envioGratisDesde) return 0;
-    return config.delivery.costoEnvio;
-  }, [isInVenue, externalMode, cartSubtotal, config.delivery]);
+  const costoEnvio = 0;
 
   const recargoEnvio = useMemo(() => {
     if (isInVenue || externalMode !== 'delivery' || cartSubtotal <= 0) return 0;
@@ -162,10 +163,6 @@ export function CartOrderDrawer({
   }, [isInVenue, externalMode, cartSubtotal, config.delivery.recargoEnvio]);
 
   const total = cartSubtotal + costoEnvio + recargoEnvio;
-  const freeShippingDiff = Math.max(
-    0,
-    config.delivery.envioGratisDesde - cartSubtotal
-  );
 
   const waMessage = useMemo(
     () =>
@@ -181,6 +178,22 @@ export function CartOrderDrawer({
             !isInVenue && externalMode === 'delivery'
               ? checkoutDraft.direccionEnvio
               : undefined,
+          direccionReferencia:
+            !isInVenue && externalMode === 'delivery'
+              ? checkoutDraft.direccionReferencia
+              : undefined,
+          direccionLat:
+            !isInVenue && externalMode === 'delivery'
+              ? checkoutDraft.direccionLat
+              : undefined,
+          direccionLng:
+            !isInVenue && externalMode === 'delivery'
+              ? checkoutDraft.direccionLng
+              : undefined,
+          direccionMapsUrl:
+            !isInVenue && externalMode === 'delivery'
+              ? checkoutDraft.direccionMapsUrl
+              : undefined,
           notas: isInVenue ? inVenueNotes : checkoutDraft.notas,
           items: activeCartItems.map((c) => ({
             itemId: c.itemId,
@@ -193,8 +206,13 @@ export function CartOrderDrawer({
           costoEnvio,
           recargoEnvio,
           total,
-          metodoPago: checkoutDraft.metodoPago,
-          transferenciaConfirmada: checkoutDraft.transferenciaConfirmada,
+          metodoPago: isInVenue ? 'efectivo' : 'transferencia',
+          paymentStatus: isInVenue
+            ? 'pending'
+            : transferConfirmed
+            ? 'transfer_confirmed'
+            : 'transfer_pending',
+          transferenciaConfirmada: isInVenue ? false : transferConfirmed,
         },
         config
       ),
@@ -211,6 +229,7 @@ export function CartOrderDrawer({
       costoEnvio,
       recargoEnvio,
       total,
+      transferConfirmed,
       config,
     ]
   );
@@ -241,6 +260,14 @@ export function CartOrderDrawer({
     }
     if (!slotValid) {
       slotRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (!transferConfirmed) {
+      transferConfirmRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      transferConfirmRef.current?.focus();
     }
   };
 
@@ -287,9 +314,22 @@ export function CartOrderDrawer({
       clienteTelefono: checkoutDraft.clienteTelefono,
       direccionEnvio:
         externalMode === 'delivery' ? checkoutDraft.direccionEnvio : undefined,
+      direccionReferencia:
+        externalMode === 'delivery'
+          ? checkoutDraft.direccionReferencia
+          : undefined,
+      direccionLat:
+        externalMode === 'delivery' ? checkoutDraft.direccionLat : undefined,
+      direccionLng:
+        externalMode === 'delivery' ? checkoutDraft.direccionLng : undefined,
+      direccionMapsUrl:
+        externalMode === 'delivery'
+          ? checkoutDraft.direccionMapsUrl
+          : undefined,
       notas: checkoutDraft.notas,
-      metodoPago: checkoutDraft.metodoPago,
-      transferenciaConfirmada: checkoutDraft.transferenciaConfirmada,
+      metodoPago: 'transferencia',
+      paymentStatus: 'transfer_confirmed',
+      transferenciaConfirmada: true,
       costoEnvio,
       recargoEnvio,
     });
@@ -435,12 +475,6 @@ export function CartOrderDrawer({
                   </div>
                 </div>
 
-                {externalMode === 'delivery' && freeShippingDiff > 0 && cartSubtotal > 0 && (
-                  <p className="rounded-xl bg-olive-soft px-3 py-2 text-xs font-medium text-olive">
-                    Te faltan {formatPrice(freeShippingDiff)} para envío gratis.
-                  </p>
-                )}
-
                 {/* Nombre & Teléfono validados en tiempo real */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-xs font-semibold text-muted">
@@ -507,30 +541,25 @@ export function CartOrderDrawer({
                   </label>
                 </div>
 
-                {/* Dirección solo para delivery */}
+                {/* Dirección con Google Maps solo para delivery */}
                 {externalMode === 'delivery' && (
-                  <label className="block text-xs font-semibold text-muted">
-                    Dirección de entrega *
-                    <input
-                      ref={addressRef}
-                      type="text"
-                      value={checkoutDraft.direccionEnvio}
-                      onChange={(e) =>
-                        updateCheckoutDraft({ direccionEnvio: e.target.value })
-                      }
-                      placeholder="Calle, altura y piso/depto"
-                      className={`mt-1 h-11 w-full rounded-2xl border bg-bg px-3.5 text-sm font-normal text-ink placeholder:text-muted focus:outline-none ${
-                        attemptedSubmit && !addressValidation.valid
-                          ? 'border-red-500 focus:border-red-500'
-                          : 'border-border focus:border-accent'
-                      }`}
-                    />
-                    {attemptedSubmit && !addressValidation.valid && (
-                      <span className="mt-1 block text-[11px] font-medium text-red-600 dark:text-red-400">
-                        {addressValidation.error}
-                      </span>
-                    )}
-                  </label>
+                  <DeliveryLocationPicker
+                    inputRef={addressRef}
+                    address={checkoutDraft.direccionEnvio}
+                    reference={checkoutDraft.direccionReferencia}
+                    lat={checkoutDraft.direccionLat}
+                    lng={checkoutDraft.direccionLng}
+                    mapsUrl={checkoutDraft.direccionMapsUrl}
+                    defaultCenter={
+                      config.ubicacion ?? { lat: -34.5875, lng: -58.4316 }
+                    }
+                    error={
+                      attemptedSubmit && !addressValidation.valid
+                        ? addressValidation.error
+                        : undefined
+                    }
+                    onChange={(patch) => updateCheckoutDraft(patch)}
+                  />
                 )}
 
                 {/* Fecha y franjas horarias */}
@@ -599,110 +628,95 @@ export function CartOrderDrawer({
               className="h-11 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none"
             />
 
-            {/* Medio de pago + Transferencia previa (solo fuera de QR mesa/barra) */}
+            {/* Pago exclusivo por transferencia previa (solo fuera de QR mesa/barra) */}
             {!isInVenue && (
-              <div className="space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Medio de pago
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'transferencia', label: 'Transferencia' },
-                      { id: 'efectivo', label: 'Efectivo' },
-                      { id: 'tarjeta', label: 'Tarjeta' },
-                    ] as const
-                  ).map((mp) => (
-                    <button
-                      key={mp.id}
-                      type="button"
-                      onClick={() =>
-                        updateCheckoutDraft({
-                          metodoPago: mp.id as MetodoPago,
-                        })
-                      }
-                      className={`h-10 rounded-xl border text-xs font-semibold transition ${
-                        checkoutDraft.metodoPago === mp.id
-                          ? 'border-ink bg-ink text-bg'
-                          : 'border-border bg-elevated text-ink'
-                      }`}
-                    >
-                      {mp.label}
-                    </button>
-                  ))}
+              <div className="space-y-2.5 rounded-2xl border border-olive/30 bg-olive-soft p-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-olive">
+                    <Landmark className="h-4 w-4" />
+                    Pago exclusivo por transferencia previa
+                  </div>
+                  <p className="text-xs text-ink/85">
+                    Los pedidos por encargo (delivery o retiro) se preparan
+                    únicamente con transferencia previa y comprobante por
+                    WhatsApp.
+                  </p>
                 </div>
 
-                {checkoutDraft.metodoPago === 'transferencia' && (
-                  <div className="space-y-2.5 rounded-2xl border border-olive/30 bg-olive-soft p-4">
-                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-olive">
-                      <Landmark className="h-4 w-4" />
-                      Transferencia previa para preparar tu pedido
-                    </div>
-
-                    {[
-                      {
-                        key: 'alias',
-                        label: 'Alias',
-                        value: config.transferencia.alias,
-                      },
-                      {
-                        key: 'cbu',
-                        label: 'CBU',
-                        value: config.transferencia.cbu,
-                      },
-                      {
-                        key: 'titular',
-                        label: 'Titular',
-                        value: config.transferencia.titular,
-                      },
-                    ].map((row) => (
-                      <div
-                        key={row.key}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="block text-[10px] font-bold uppercase text-muted">
-                            {row.label}
-                          </span>
-                          <span className="block truncate font-semibold text-ink">
-                            {row.value}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => copyField(row.key, row.value)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-elevated px-2.5 py-1.5 font-semibold text-ink"
-                        >
-                          {copiedKey === row.key ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-olive" /> Copiado
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" /> Copiar
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    ))}
-
-                    <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs text-ink">
-                      <input
-                        type="checkbox"
-                        checked={checkoutDraft.transferenciaConfirmada}
-                        onChange={(e) =>
-                          updateCheckoutDraft({
-                            transferenciaConfirmada: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5 h-4 w-4 accent-[#3f5a45]"
-                      />
-                      <span>
-                        Confirmo que transferiré el total y enviaré el comprobante
-                        por WhatsApp antes de comenzar la preparación.
+                {[
+                  {
+                    key: 'alias',
+                    label: 'Alias',
+                    value: transferDetails.alias,
+                  },
+                  {
+                    key: 'cbu',
+                    label: 'CBU / CVU',
+                    value: transferDetails.cbu,
+                  },
+                  {
+                    key: 'titular',
+                    label: 'Titular',
+                    value: transferDetails.titular,
+                  },
+                  {
+                    key: 'banco',
+                    label: 'Banco / Entidad',
+                    value: transferDetails.banco,
+                  },
+                ].map((row) => (
+                  <div
+                    key={row.key}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase text-muted">
+                        {row.label}
                       </span>
-                    </label>
+                      <span className="block truncate font-semibold text-ink">
+                        {row.value}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyField(row.key, row.value)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-elevated px-2.5 py-1.5 font-semibold text-ink"
+                    >
+                      {copiedKey === row.key ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-olive" /> Copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Copiar
+                        </>
+                      )}
+                    </button>
                   </div>
+                ))}
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-surface/70 p-2.5 text-xs text-ink">
+                  <input
+                    ref={transferConfirmRef}
+                    type="checkbox"
+                    checked={transferConfirmed}
+                    onChange={(e) =>
+                      updateCheckoutDraft({
+                        transferenciaConfirmada: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 accent-[#3f5a45]"
+                  />
+                  <span>
+                    Confirmo que transferiré el total y enviaré el comprobante
+                    por WhatsApp antes de comenzar la preparación. *
+                  </span>
+                </label>
+                {attemptedSubmit && !transferConfirmed && (
+                  <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                    Confirmá la transferencia previa y el envío del comprobante
+                    para continuar.
+                  </p>
                 )}
               </div>
             )}
@@ -713,18 +727,6 @@ export function CartOrderDrawer({
                 <span>Subtotal</span>
                 <span>{formatPrice(cartSubtotal)}</span>
               </div>
-              {!isInVenue && externalMode === 'delivery' && (
-                <div className="mt-1 flex justify-between text-muted">
-                  <span>
-                    Envío estimado (~{config.delivery.tiempoEstimadoMin} min)
-                  </span>
-                  <span
-                    className={costoEnvio === 0 ? 'font-semibold text-olive' : ''}
-                  >
-                    {costoEnvio === 0 ? 'GRATIS' : formatPrice(costoEnvio)}
-                  </span>
-                </div>
-              )}
               {!isInVenue && recargoEnvio > 0 && (
                 <div className="mt-1 flex justify-between text-muted">
                   <span>Recargo</span>

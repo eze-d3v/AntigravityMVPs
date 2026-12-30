@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2 } from 'lucide-react';
+import { useRestaurant } from '@/context/RestaurantContext';
 import { HubLanding } from './HubLanding';
 import { InVenueExperience } from './InVenueExperience';
 import { ItemDetailModal } from './ItemDetailModal';
@@ -19,6 +20,7 @@ import type { MenuItem, QrContext } from '@/types/restaurant';
 
 export function ClientExperience() {
   const searchParams = useSearchParams();
+  const { mesas } = useRestaurant();
 
   // La URL decide automáticamente qué módulo mostrar
   const qrContext: QrContext = useMemo(() => {
@@ -28,10 +30,17 @@ export function ClientExperience() {
       return { tipo: 'barra', mesaId: 'BARRA', label: 'Barra' };
     }
     if (mesa) {
-      return { tipo: 'mesa', mesaId: mesa, label: `Mesa ${mesa}` };
+      const matched = mesas.find(
+        (m) => m.numero.toLowerCase() === mesa.toLowerCase()
+      );
+      return {
+        tipo: 'mesa',
+        mesaId: matched ? matched.numero : mesa,
+        label: matched ? matched.etiqueta : `Mesa ${mesa}`,
+      };
     }
     return { tipo: 'general', label: 'Inicio' };
-  }, [searchParams]);
+  }, [searchParams, mesas]);
 
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);

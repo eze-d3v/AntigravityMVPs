@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   Bike,
+  QrCode,
   Settings,
   Users,
   Utensils,
@@ -12,9 +13,10 @@ import {
 import { Navbar } from '@/components/layout/Navbar';
 import { PedidosTab } from '@/components/encargado/PedidosTab';
 import { MenuExpressTab } from '@/components/encargado/MenuExpressTab';
+import { MesasQrTab } from '@/components/encargado/MesasQrTab';
 import { ClientesCrmTab } from '@/components/encargado/ClientesCrmTab';
 
-type TabId = 'salon' | 'delivery' | 'stock' | 'clientes';
+type TabId = 'salon' | 'delivery' | 'mesas' | 'stock' | 'clientes';
 
 export default function EncargadoPage() {
   const [tab, setTab] = useState<TabId>('salon');
@@ -22,12 +24,13 @@ export default function EncargadoPage() {
   const tabs: { id: TabId; label: string; icon: React.ElementType }[] = [
     { id: 'salon', label: 'Salón / Mesas', icon: Utensils },
     { id: 'delivery', label: 'Delivery / Retiros', icon: Bike },
+    { id: 'mesas', label: 'Mesas y QRs', icon: QrCode },
     { id: 'stock', label: 'Stock rápido', icon: UtensilsCrossed },
     { id: 'clientes', label: 'Clientes', icon: Users },
   ];
 
   return (
-    <div className="min-h-screen bg-bg pb-16">
+    <div className="min-h-screen bg-bg pb-16 print:bg-white print:pb-0">
       <Navbar
         backHref="/"
         pageLabel="Encargados"
@@ -42,14 +45,14 @@ export default function EncargadoPage() {
         }
       />
 
-      <main className="mx-auto max-w-5xl px-4 pt-6">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto max-w-5xl px-4 pt-6 print:max-w-none print:p-0">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div>
             <h1 className="font-serif text-3xl font-semibold tracking-tight">
               Tablero del día
             </h1>
             <p className="text-sm text-muted">
-              Salón, delivery, stock/precios/demora y clientes frecuentes.
+              Salón, delivery, mesas y QRs, stock/precios y clientes frecuentes.
             </p>
           </div>
           <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-bold uppercase tracking-wider text-accent">
@@ -58,7 +61,7 @@ export default function EncargadoPage() {
         </div>
 
         {/* Pestañas simples */}
-        <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1">
+        <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1 print:hidden">
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -82,6 +85,7 @@ export default function EncargadoPage() {
 
         {tab === 'salon' && <PedidosTab scope="salon" />}
         {tab === 'delivery' && <PedidosTab scope="externos" />}
+        {tab === 'mesas' && <MesasQrTab />}
         {tab === 'stock' && <MenuExpressTab />}
         {tab === 'clientes' && <ClientesCrmTab />}
       </main>

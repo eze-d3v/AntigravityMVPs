@@ -67,7 +67,7 @@ export default function PedirPage() {
               ¿Cómo querés pedir?
             </h1>
             <p className="mt-0.5 text-xs text-muted sm:text-sm">
-              Armá tu pedido en 3 pasos y cerralo directo por WhatsApp.
+              Armá tu pedido en 3 pasos y cerralo por WhatsApp. Los encargos requieren transferencia bancaria previa.
             </p>
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">
@@ -103,8 +103,7 @@ export default function PedirPage() {
                   Delivery
                 </span>
                 <span className="mt-0.5 text-[11px] opacity-80">
-                  ~{config.delivery.tiempoEstimadoMin} min ·{' '}
-                  {formatPrice(config.delivery.costoEnvio)}
+                  Envío a domicilio
                 </span>
               </button>
             </div>

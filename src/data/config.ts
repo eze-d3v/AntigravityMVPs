@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG: RestaurantConfig = {
   historia:
     'Nacimos alrededor de un horno de barro y una barra de piedra. Cada plato sale con producto fresco de feria, aceites de primera prensada y el ritmo tranquilo de una sobremesa larga.',
   direccion: 'Gorriti 4820, Palermo, CABA',
+  ubicacion: { lat: -34.5875, lng: -58.4316 },
 
   // ⬇️ REEMPLAZAR POR EL WHATSAPP REAL DEL LOCAL (código país + área + número, sin + ni espacios)
   whatsappNumero: '5491155550199',
@@ -103,7 +104,7 @@ export const DEFAULT_CONFIG: RestaurantConfig = {
       id: 'faq-demora',
       pregunta: '¿Qué demora tienen hoy?',
       respuesta:
-        'La demora estimada en cocina es de 20 minutos para salón y 35 minutos para delivery.',
+        'La demora estimada en cocina es de 20 minutos.',
       palabraClave: 'demora',
     },
   ],

@@ -11,11 +11,17 @@ import React, {
 } from 'react';
 import { DEFAULT_CONFIG } from '@/data/config';
 import { INITIAL_COMBOS, INITIAL_MENU } from '@/data/menu';
-import { INITIAL_CLIENTES, INITIAL_PEDIDOS } from '@/data/seed';
+import { INITIAL_CLIENTES, INITIAL_MESAS, INITIAL_PEDIDOS } from '@/data/seed';
 import {
   generateAvailableSlots,
+  isRemoteOrAdvanceOrder,
+  normalizePaymentMethodForContext,
   type ScheduleSlotsResult,
 } from '@/lib/checkout';
+import {
+  buildGoogleMapsAddressUrl,
+  buildGoogleMapsPinUrl,
+} from '@/lib/maps';
 import { getTodayIsoDate } from '@/lib/format';
 import { resolveThemeForTime } from '@/lib/status';
 import {
@@ -37,10 +43,12 @@ import type {
   LlamadoMozo,
   MenuFilters,
   MenuItem,
+  Mesa,
   MetodoPago,
   OrderMode,
   PaymentStatus,
   Pedido,
+  ReservaZona,
   ResolvedTheme,
   RestaurantConfig,
   ThemePreference,
@@ -57,6 +65,10 @@ interface SubmitPedidoInput {
   clienteNombre?: string;
   clienteTelefono?: string;
   direccionEnvio?: string;
+  direccionReferencia?: string;
+  direccionLat?: number;
+  direccionLng?: number;
+  direccionMapsUrl?: string;
   notas?: string;
   metodoPago: MetodoPago;
   paymentStatus?: PaymentStatus;
@@ -72,6 +84,7 @@ interface RestaurantContextValue {
   menu: MenuItem[];
   combos: ComboOffer[];
   pedidos: Pedido[];
+  mesas: Mesa[];
   clientes: ClienteCRM[];
   llamados: LlamadoMozo[];
   cart: CartItem[];
@@ -130,6 +143,20 @@ interface RestaurantContextValue {
   deleteMenuItem: (itemId: string) => void;
   updateDemoraEstimada: (minutos: number) => void;
 
+  // Encargado — Mesas y QRs
+  addMesa: (input: {
+    numero: string;
+    etiqueta?: string;
+    capacidad: number;
+    zona: ReservaZona;
+  }) => { ok: boolean; error?: string; mesa?: Mesa };
+  updateMesa: (
+    mesaId: string,
+    patch: Partial<Omit<Mesa, 'id'>>
+  ) => { ok: boolean; error?: string };
+  toggleMesaActiva: (mesaId: string) => void;
+  deleteMesa: (mesaId: string) => void;
+
   // Encargado — Clientes CRM
   addCliente: (cliente: Omit<ClienteCRM, 'id' | 'frecuente'>) => void;
   incrementClienteVisita: (clienteId: string) => void;
@@ -151,6 +178,7 @@ function buildDefaultCheckoutDraft(): CheckoutDraft {
     clienteNombre: '',
     clienteTelefono: '',
     direccionEnvio: '',
+    direccionReferencia: '',
     notas: '',
     scheduledDate: getTodayIsoDate(),
     scheduledSlot: '',
@@ -167,6 +195,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [menu, setMenu] = useState<MenuItem[]>(INITIAL_MENU);
   const [combos, setCombos] = useState<ComboOffer[]>(INITIAL_COMBOS);
   const [pedidos, setPedidos] = useState<Pedido[]>(INITIAL_PEDIDOS);
+  const [mesas, setMesas] = useState<Mesa[]>(INITIAL_MESAS);
   const [clientes, setClientes] = useState<ClienteCRM[]>(INITIAL_CLIENTES);
   const [llamados, setLlamados] = useState<LlamadoMozo[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -191,6 +220,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setConfig({
       ...DEFAULT_CONFIG,
       ...savedConfig,
+      ubicacion: savedConfig.ubicacion ?? DEFAULT_CONFIG.ubicacion,
       horarios: {
         ...DEFAULT_CONFIG.horarios,
         ...savedConfig.horarios,
@@ -210,8 +240,18 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           DEFAULT_CONFIG.delivery.maxStockPorItemDefault,
       },
       transferencia: {
-        ...DEFAULT_CONFIG.transferencia,
-        ...savedConfig.transferencia,
+        alias:
+          savedConfig.transferencia?.alias?.trim() ||
+          DEFAULT_CONFIG.transferencia.alias,
+        cbu:
+          savedConfig.transferencia?.cbu?.trim() ||
+          DEFAULT_CONFIG.transferencia.cbu,
+        titular:
+          savedConfig.transferencia?.titular?.trim() ||
+          DEFAULT_CONFIG.transferencia.titular,
+        banco:
+          savedConfig.transferencia?.banco?.trim() ||
+          DEFAULT_CONFIG.transferencia.banco,
       },
       zonasQr: {
         mesa: { ...DEFAULT_CONFIG.zonasQr.mesa, ...savedConfig.zonasQr?.mesa },
@@ -232,6 +272,27 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
     setCombos(loadFromStorage<ComboOffer[]>(STORAGE_KEYS.combos, INITIAL_COMBOS));
     setPedidos(loadFromStorage<Pedido[]>(STORAGE_KEYS.pedidos, INITIAL_PEDIDOS));
+    const savedMesas = loadFromStorage<Mesa[]>(STORAGE_KEYS.mesas, INITIAL_MESAS);
+    setMesas(
+      Array.isArray(savedMesas) && savedMesas.length > 0
+        ? savedMesas.map((m, idx) => ({
+            ...m,
+            numero:
+              typeof m.numero === 'string' && m.numero.trim()
+                ? m.numero.trim()
+                : String(idx + 1),
+            etiqueta:
+              typeof m.etiqueta === 'string' && m.etiqueta.trim()
+                ? m.etiqueta.trim()
+                : `Mesa ${m.numero ?? idx + 1}`,
+            capacidad:
+              typeof m.capacidad === 'number' && m.capacidad > 0
+                ? Math.round(m.capacidad)
+                : 4,
+            activa: typeof m.activa === 'boolean' ? m.activa : true,
+          }))
+        : INITIAL_MESAS
+    );
     setClientes(loadFromStorage<ClienteCRM[]>(STORAGE_KEYS.clientes, INITIAL_CLIENTES));
     setLlamados(loadFromStorage<LlamadoMozo[]>(STORAGE_KEYS.llamados, []));
     setCart(loadCartState());
@@ -294,6 +355,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     if (!hydrated) return;
     saveToStorage(STORAGE_KEYS.pedidos, pedidos);
   }, [hydrated, pedidos]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveToStorage(STORAGE_KEYS.mesas, mesas);
+  }, [hydrated, mesas]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -517,7 +583,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   );
 
   const updateCheckoutDraft = useCallback((patch: Partial<CheckoutDraft>) => {
-    setCheckoutDraft((prev) => ({ ...prev, ...patch }));
+    setCheckoutDraft((prev) => ({
+      ...prev,
+      ...patch,
+      metodoPago: 'transferencia',
+    }));
   }, []);
 
   const resetCheckoutDraft = useCallback(() => {
@@ -547,18 +617,41 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       );
       if (subtotal <= 0) return null;
 
+      const isRemote = isRemoteOrAdvanceOrder(input);
+      const resolvedMethod = normalizePaymentMethodForContext(
+        input.metodoPago,
+        input
+      );
+      if (isRemote && !input.transferenciaConfirmada) {
+        return null;
+      }
+
       submittingRef.current = true;
       setIsSubmitting(true);
 
       const costoEnvio = Math.max(0, input.costoEnvio ?? 0);
       const recargoEnvio = Math.max(0, input.recargoEnvio ?? 0);
-      const resolvedPaymentStatus: PaymentStatus =
-        input.paymentStatus ??
-        (input.metodoPago === 'transferencia'
-          ? input.transferenciaConfirmada
-            ? 'transfer_confirmed'
-            : 'transfer_pending'
-          : 'pending');
+      const resolvedPaymentStatus: PaymentStatus = isRemote
+        ? 'transfer_confirmed'
+        : input.paymentStatus ??
+          (resolvedMethod === 'transferencia'
+            ? input.transferenciaConfirmada
+              ? 'transfer_confirmed'
+              : 'transfer_pending'
+            : 'pending');
+
+      const hasPin =
+        typeof input.direccionLat === 'number' &&
+        typeof input.direccionLng === 'number';
+      const resolvedMapsUrl =
+        input.direccionMapsUrl?.trim() ||
+        (input.tipoEntrega === 'delivery'
+          ? hasPin
+            ? buildGoogleMapsPinUrl(input.direccionLat!, input.direccionLng!)
+            : input.direccionEnvio?.trim()
+            ? buildGoogleMapsAddressUrl(input.direccionEnvio)
+            : undefined
+          : undefined);
 
       const newOrder: Pedido = {
         id: `ped-${Date.now()}`,
@@ -572,6 +665,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         clienteNombre: input.clienteNombre?.trim(),
         clienteTelefono: input.clienteTelefono?.trim(),
         direccionEnvio: input.direccionEnvio?.trim(),
+        direccionReferencia: input.direccionReferencia?.trim() || undefined,
+        direccionLat: input.direccionLat,
+        direccionLng: input.direccionLng,
+        direccionMapsUrl: resolvedMapsUrl,
         notas: input.notas?.trim(),
         items: validItems.map((c) => ({
           itemId: c.itemId,
@@ -584,10 +681,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         costoEnvio,
         recargoEnvio,
         total: subtotal + costoEnvio + recargoEnvio,
-        metodoPago: input.metodoPago,
+        metodoPago: resolvedMethod,
         paymentStatus: resolvedPaymentStatus,
         requiereFactura: input.requiereFactura,
-        transferenciaConfirmada: input.transferenciaConfirmada,
+        transferenciaConfirmada: isRemote
+          ? true
+          : input.transferenciaConfirmada,
         estado: 'nuevo',
         createdAt: new Date().toISOString(),
       };
@@ -697,6 +796,105 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setConfig((prev) => ({ ...prev, demoraEstimadaMin: safeMin }));
   }, []);
 
+  const addMesa = useCallback(
+    (input: {
+      numero: string;
+      etiqueta?: string;
+      capacidad: number;
+      zona: ReservaZona;
+    }): { ok: boolean; error?: string; mesa?: Mesa } => {
+      const cleanNum = input.numero
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanNum) {
+        return {
+          ok: false,
+          error: 'Ingresá un número o código válido (letras, números, - o _).',
+        };
+      }
+      const duplicate = mesas.some(
+        (m) => m.numero.toLowerCase() === cleanNum.toLowerCase()
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Ya existe una mesa con el código "${cleanNum}".`,
+        };
+      }
+      const nextMesa: Mesa = {
+        id: `mesa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        numero: cleanNum,
+        etiqueta: input.etiqueta?.trim() || `Mesa ${cleanNum}`,
+        capacidad: Math.max(1, Math.min(20, Math.round(input.capacidad || 4))),
+        zona: input.zona,
+        activa: true,
+      };
+      setMesas((prev) => [...prev, nextMesa]);
+      return { ok: true, mesa: nextMesa };
+    },
+    [mesas]
+  );
+
+  const updateMesa = useCallback(
+    (
+      mesaId: string,
+      patch: Partial<Omit<Mesa, 'id'>>
+    ): { ok: boolean; error?: string } => {
+      let nextNum: string | undefined;
+      if (patch.numero !== undefined) {
+        nextNum = patch.numero.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!nextNum) {
+          return {
+            ok: false,
+            error: 'El código de QR no puede quedar vacío.',
+          };
+        }
+        const duplicate = mesas.some(
+          (m) =>
+            m.id !== mesaId &&
+            m.numero.toLowerCase() === nextNum!.toLowerCase()
+        );
+        if (duplicate) {
+          return {
+            ok: false,
+            error: `Ya existe otra mesa con el código "${nextNum}".`,
+          };
+        }
+      }
+      setMesas((prev) =>
+        prev.map((m) => {
+          if (m.id !== mesaId) return m;
+          const resolvedNum = nextNum ?? m.numero;
+          return {
+            ...m,
+            ...patch,
+            numero: resolvedNum,
+            etiqueta:
+              patch.etiqueta !== undefined
+                ? patch.etiqueta.trim() || `Mesa ${resolvedNum}`
+                : m.etiqueta,
+            capacidad:
+              patch.capacidad !== undefined
+                ? Math.max(1, Math.min(20, Math.round(patch.capacidad || 1)))
+                : m.capacidad,
+          };
+        })
+      );
+      return { ok: true };
+    },
+    [mesas]
+  );
+
+  const toggleMesaActiva = useCallback((mesaId: string) => {
+    setMesas((prev) =>
+      prev.map((m) => (m.id === mesaId ? { ...m, activa: !m.activa } : m))
+    );
+  }, []);
+
+  const deleteMesa = useCallback((mesaId: string) => {
+    setMesas((prev) => prev.filter((m) => m.id !== mesaId));
+  }, []);
+
   const addCliente = useCallback(
     (cliente: Omit<ClienteCRM, 'id' | 'frecuente'>) => {
       const next: ClienteCRM = {
@@ -735,6 +933,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setMenu(INITIAL_MENU);
     setCombos(INITIAL_COMBOS);
     setPedidos(INITIAL_PEDIDOS);
+    setMesas(INITIAL_MESAS);
     setClientes(INITIAL_CLIENTES);
     setLlamados([]);
     setCart([]);
@@ -751,6 +950,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     menu,
     combos,
     pedidos,
+    mesas,
     clientes,
     llamados,
     cart,
@@ -789,6 +989,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     updateMenuItemPrice,
     deleteMenuItem,
     updateDemoraEstimada,
+    addMesa,
+    updateMesa,
+    toggleMesaActiva,
+    deleteMesa,
     addCliente,
     incrementClienteVisita,
     updateConfig,

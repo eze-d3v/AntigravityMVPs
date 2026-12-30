@@ -5,6 +5,8 @@ import {
   BellRing,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  MapPin,
   ShoppingBag,
   Utensils,
 } from 'lucide-react';
@@ -164,14 +166,30 @@ export function PedidosTab({ scope }: PedidosTabProps) {
                 </div>
 
                 {(pedido.clienteNombre || pedido.direccionEnvio) && (
-                  <p className="mt-2.5 rounded-xl bg-bg px-3 py-2 text-xs text-muted">
-                    {pedido.clienteNombre && (
-                      <strong className="text-ink">
-                        {pedido.clienteNombre}
-                      </strong>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-bg px-3 py-2 text-xs text-muted">
+                    <span>
+                      {pedido.clienteNombre && (
+                        <strong className="text-ink">
+                          {pedido.clienteNombre}
+                        </strong>
+                      )}
+                      {pedido.direccionEnvio && ` · ${pedido.direccionEnvio}`}
+                      {pedido.direccionReferencia &&
+                        ` (${pedido.direccionReferencia})`}
+                    </span>
+                    {pedido.direccionMapsUrl && (
+                      <a
+                        href={pedido.direccionMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 font-semibold text-accent hover:underline"
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                        Ver en Maps
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
                     )}
-                    {pedido.direccionEnvio && ` · ${pedido.direccionEnvio}`}
-                  </p>
+                  </div>
                 )}
 
                 <ul className="mt-3 space-y-1 border-t border-border/70 pt-3 text-xs">

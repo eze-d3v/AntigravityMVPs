@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { QRCodeSVG } from 'qrcode.react';
-import { Printer, QrCode } from 'lucide-react';
+import { ArrowRight, Printer, QrCode } from 'lucide-react';
+import { useRestaurant } from '@/context/RestaurantContext';
 
 interface QrEntry {
   id: string;
@@ -12,8 +14,8 @@ interface QrEntry {
 }
 
 export function QrGeneratorSection({ restaurantName }: { restaurantName: string }) {
+  const { mesas } = useRestaurant();
   const [baseUrl, setBaseUrl] = useState('https://tu-restaurante.com');
-  const [cantidadMesas, setCantidadMesas] = useState(8);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -38,16 +40,17 @@ export function QrGeneratorSection({ restaurantName }: { restaurantName: string 
         url: `${cleanBase}/pedir`,
       },
     ];
-    for (let i = 1; i <= cantidadMesas; i++) {
+    for (const mesa of mesas) {
+      if (!mesa.activa) continue;
       list.push({
-        id: `qr-mesa-${i}`,
-        titulo: `Mesa ${i}`,
-        subtitulo: 'Carta, mozo y cuenta',
-        url: `${cleanBase}/?mesa=${i}`,
+        id: `qr-${mesa.id}`,
+        titulo: mesa.etiqueta,
+        subtitulo: `${mesa.zona} · ${mesa.capacidad} pers.`,
+        url: `${cleanBase}/?mesa=${encodeURIComponent(mesa.numero)}`,
       });
     }
     return list;
-  }, [cleanBase, cantidadMesas]);
+  }, [cleanBase, mesas]);
 
   return (
     <section className="space-y-4 rounded-3xl border border-border bg-surface p-5 shadow-soft sm:p-6 print:border-0 print:bg-white print:p-0 print:shadow-none">
@@ -58,51 +61,39 @@ export function QrGeneratorSection({ restaurantName }: { restaurantName: string 
             QRs imprimibles por mesa y zona
           </h2>
           <p className="text-xs text-muted">
-            Apuntan directo a `/?mesa=N`, `/?zona=barra` y `/pedir`.
+            Sincronizados con las mesas activas gestionadas en{' '}
+            <strong className="text-ink">/encargado</strong>.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex h-11 items-center gap-2 rounded-2xl bg-ink px-4 text-xs font-semibold text-bg hover:opacity-90"
-        >
-          <Printer className="h-4 w-4" />
-          Imprimir QRs
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] print:hidden">
-        <label className="text-xs font-semibold text-muted">
-          URL base del sitio
-          <input
-            type="url"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            className="mt-1 h-11 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm font-normal text-ink"
-          />
-        </label>
-
-        <div className="text-xs font-semibold text-muted">
-          Cantidad de mesas
-          <div className="mt-1 flex gap-1.5">
-            {[4, 8, 12].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setCantidadMesas(n)}
-                className={`h-11 rounded-2xl border px-4 text-xs font-bold transition ${
-                  cantidadMesas === n
-                    ? 'border-accent bg-accent text-white'
-                    : 'border-border bg-elevated text-ink'
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/encargado"
+            className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-border bg-elevated px-4 text-xs font-semibold text-ink hover:border-accent"
+          >
+            Gestionar mesas
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex h-11 items-center gap-2 rounded-2xl bg-ink px-4 text-xs font-semibold text-bg hover:opacity-90"
+          >
+            <Printer className="h-4 w-4" />
+            Imprimir QRs
+          </button>
         </div>
       </div>
+
+      <label className="block text-xs font-semibold text-muted print:hidden">
+        URL base del sitio
+        <input
+          type="url"
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+          className="mt-1 h-11 w-full rounded-2xl border border-border bg-bg px-3.5 text-sm font-normal text-ink"
+        />
+      </label>
 
       {/* Grilla imprimible */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 print:grid-cols-3 print:gap-4">

@@ -1,4 +1,4 @@
-import type { ClienteCRM, Pedido } from '@/types/restaurant';
+import type { ClienteCRM, Mesa, Pedido } from '@/types/restaurant';
 
 export const INITIAL_PEDIDOS: Pedido[] = [
   {
@@ -137,4 +137,15 @@ export const INITIAL_CLIENTES: ClienteCRM[] = [
     notaPreferencia: 'Encarga por WhatsApp para retirar 21:00.',
     frecuente: false,
   },
+];
+
+export const INITIAL_MESAS: Mesa[] = [
+  { id: 'mesa-1', numero: '1', etiqueta: 'Mesa 1', capacidad: 2, zona: 'Salón', activa: true },
+  { id: 'mesa-2', numero: '2', etiqueta: 'Mesa 2', capacidad: 4, zona: 'Salón', activa: true },
+  { id: 'mesa-3', numero: '3', etiqueta: 'Mesa 3', capacidad: 4, zona: 'Salón', activa: true },
+  { id: 'mesa-4', numero: '4', etiqueta: 'Mesa 4', capacidad: 6, zona: 'Salón', activa: true },
+  { id: 'mesa-5', numero: '5', etiqueta: 'Patio 1', capacidad: 4, zona: 'Patio/Vereda', activa: true },
+  { id: 'mesa-6', numero: '6', etiqueta: 'Patio 2', capacidad: 2, zona: 'Patio/Vereda', activa: true },
+  { id: 'mesa-12', numero: '12', etiqueta: 'Mesa 12', capacidad: 4, zona: 'Salón', activa: true },
+  { id: 'mesa-b1', numero: 'B1', etiqueta: 'Barra 1', capacidad: 2, zona: 'Barra', activa: true },
 ];
