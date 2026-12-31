@@ -2,6 +2,44 @@ import type { ClienteCRM, Mesa, Pedido } from '@/types/restaurant';
 
 export const INITIAL_PEDIDOS: Pedido[] = [
   {
+    id: 'ped-1798675660007',
+    codigo: 'BO-845',
+    tipoEntrega: 'delivery',
+    orderMode: 'delivery',
+    horaExacta: '21:45',
+    scheduledDate: '2026-12-30',
+    scheduledSlot: '21:45',
+    clienteNombre: 'edu',
+    clienteTelefono: '123214445643',
+    direccionEnvio: 'juan jose paso gdor virasoro',
+    direccionMapsUrl:
+      'https://www.google.com/maps/search/?api=1&query=juan%20jose%20paso%20gdor%20virasoro',
+    notas: '',
+    items: [
+      {
+        itemId: 'ent-empanadas',
+        nombre: 'Empanadas de Osobuco (x3)',
+        cantidad: 1,
+        precioUnitario: 7900,
+      },
+      {
+        itemId: 'beb-malbec',
+        nombre: 'Copa Malbec Reserva',
+        cantidad: 1,
+        precioUnitario: 6900,
+      },
+    ],
+    subtotal: 14800,
+    costoEnvio: 0,
+    recargoEnvio: 0,
+    total: 14800,
+    metodoPago: 'transferencia',
+    paymentStatus: 'transfer_confirmed',
+    transferenciaConfirmada: true,
+    estado: 'nuevo',
+    createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+  },
+  {
     id: 'ped-101',
     codigo: 'BO-101',
     tipoEntrega: 'mesa',
@@ -31,7 +69,7 @@ export const INITIAL_PEDIDOS: Pedido[] = [
     costoEnvio: 0,
     total: 48100,
     metodoPago: 'tarjeta',
-    estado: 'en_preparacion',
+    estado: 'cerrado',
     createdAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
   },
   {
